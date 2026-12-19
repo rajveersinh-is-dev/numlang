@@ -1452,25 +1452,33 @@ fn infer_term_type(
     term: &GlobalTerm,
     type_env: &HashMap<String, Type>,
     program: &MirProgram,
+    return_ty_overrides: &HashMap<String, Type>,
 ) -> Type {
     match term {
         GlobalTerm::Var(v) => type_env.get(v).cloned().unwrap_or(Type::I64),
         GlobalTerm::Constant(_) | GlobalTerm::BinaryOp(..) => Type::I64,
         GlobalTerm::Constructor { enum_name, .. } => Type::Enum(enum_name.clone()),
-        GlobalTerm::Alloc(inner) => {
-            Type::Box(Box::new(infer_term_type(inner, type_env, program)))
+        GlobalTerm::Alloc(inner) => Type::Box(Box::new(infer_term_type(
+            inner,
+            type_env,
+            program,
+            return_ty_overrides,
+        ))),
+        GlobalTerm::Load(inner) => {
+            match infer_term_type(inner, type_env, program, return_ty_overrides) {
+                Type::Box(t) => *t,
+                _ => Type::I64,
+            }
         }
-        GlobalTerm::Load(inner) => match infer_term_type(inner, type_env, program) {
-            Type::Box(t) => *t,
-            _ => Type::I64,
-        },
         GlobalTerm::Payload { base, index } => {
             if let GlobalTerm::Constructor { fields, .. } = base.as_ref() {
                 if let Some(field) = fields.get(*index) {
-                    return infer_term_type(field, type_env, program);
+                    return infer_term_type(field, type_env, program, return_ty_overrides);
                 }
             }
-            if let Type::Enum(name) = infer_term_type(base, type_env, program) {
+            if let Type::Enum(name) =
+                infer_term_type(base, type_env, program, return_ty_overrides)
+            {
                 if let Some(e) = program.enums.iter().find(|e| e.name == name) {
                     for v in &e.variants {
                         if let Some(ty) = v.payload.get(*index) {
@@ -1486,6 +1494,7 @@ fn infer_term_type(
             .iter()
             .find(|f| f.name == *func)
             .map(|f| f.return_ty.clone())
+            .or_else(|| return_ty_overrides.get(func).cloned())
             .unwrap_or(Type::I64),
     }
 }
@@ -1497,6 +1506,10 @@ struct TermEmitter<'a> {
     param_places: HashMap<String, Place>,
     type_env: &'a HashMap<String, Type>,
     program: &'a MirProgram,
+    /// Return types of functions synthesized during this distillation but not
+    /// yet appended to `program` (checked after real functions, mirroring the
+    /// previous behaviour where they were pushed at the end of a clone).
+    return_ty_overrides: &'a HashMap<String, Type>,
     /// The discriminant source of the residual switch.
     scrutinee_var: String,
     /// Field types of the constructor matched by the arm currently emitted.
@@ -1519,7 +1532,12 @@ impl<'a> TermEmitter<'a> {
     }
 
     fn emit(&mut self, term: &GlobalTerm) -> Place {
-        let ty = infer_term_type(term, self.type_env, self.program);
+        let ty = infer_term_type(
+            term,
+            self.type_env,
+            self.program,
+            self.return_ty_overrides,
+        );
         match term {
             GlobalTerm::Var(v) => self
                 .param_places
@@ -1768,8 +1786,8 @@ fn build_fused_from_summaries(
         projections: vec![],
     };
     // The residual calls itself recursively. Make the return type visible to the
-    // type inference used by the term emitter before the function is appended to
-    // the real program; otherwise recursive results default to I64.
+    // type inference used by the term emitter without cloning the whole program:
+    // the override is consulted only when no real function has that name.
     let return_ty = return_ty_override.unwrap_or_else(|| {
         program
             .functions
@@ -1778,15 +1796,8 @@ fn build_fused_from_summaries(
             .map(|f| f.return_ty.clone())
             .unwrap_or(Type::I64)
     });
-    let mut self_program = program.clone();
-    self_program.functions.push(MirFunction {
-        name: spec_name.to_string(),
-        params: params.to_vec(),
-        return_ty: return_ty.clone(),
-        locals: Vec::new(),
-        blocks: Vec::new(),
-        is_distilled: true,
-    });
+    let mut return_ty_overrides = HashMap::new();
+    return_ty_overrides.insert(spec_name.to_string(), return_ty.clone());
     let mut emitter = TermEmitter {
         locals: vec![MirLocalDecl {
             name: "__distill_discr".to_string(),
@@ -1797,7 +1808,8 @@ fn build_fused_from_summaries(
         counter: 0,
         param_places,
         type_env: &type_env,
-        program: &self_program,
+        program,
+        return_ty_overrides: &return_ty_overrides,
         scrutinee_var: scrut_var.clone(),
         active_payload_types: Vec::new(),
     };
@@ -1811,7 +1823,7 @@ fn build_fused_from_summaries(
         emitter.active_payload_types = match &producer.branches.get(idx).map(|b| &b.body) {
             Some(GlobalTerm::Constructor { fields, .. }) => fields
                 .iter()
-                .map(|f| infer_term_type(f, &type_env, &self_program))
+                .map(|f| infer_term_type(f, &type_env, program, &return_ty_overrides))
                 .collect(),
             _ => Vec::new(),
         };
