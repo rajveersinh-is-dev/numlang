@@ -20,15 +20,11 @@ pub fn supercompile_mir_functions_work_stealing(
     objective: &str,
     num_threads: usize,
 ) -> (Vec<MirFunction>, SupercompilerStats) {
-    let threads_count = if num_threads == 0 {
-        thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-    } else {
-        num_threads
-    };
-
     let total_funcs = functions.len();
+    // Worker count is clamped by the global resource budget (never the whole
+    // machine) and by the amount of work.
+    let threads_count = crate::resource::worker_count(num_threads, total_funcs);
+
     if total_funcs == 0 {
         return (Vec::new(), SupercompilerStats::default());
     }
@@ -176,13 +172,7 @@ pub fn supercompile_mir_program_parallel(
     objective: &str,
     num_threads: usize,
 ) -> SupercompilerStats {
-    let threads_count = if num_threads == 0 {
-        thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-    } else {
-        num_threads
-    };
+    let threads_count = crate::resource::worker_count(num_threads, program.functions.len());
 
     // If small number of functions, use standard path
     if program.functions.len() <= 1 || threads_count <= 1 {
