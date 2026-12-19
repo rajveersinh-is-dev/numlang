@@ -485,9 +485,18 @@ fn emit_term_eval(
             ));
             place
         }
-        SymTerm::Select(c, th, _el, ty) => {
-            let _c_place = emit_term_eval(*c, interner, stmts, locals, next_temp_id, phi_remap);
+        SymTerm::Select(c, th, el, ty) => {
+            // The residualizer evaluates both arms before the select.  Every
+            // creation site guards this (see drive::extract_tree_return_term
+            // and TermInterner::is_safe_to_speculate); assert it in debug
+            // builds so a future creator cannot silently introduce effects.
+            debug_assert!(
+                interner.is_safe_to_speculate(*th) && interner.is_safe_to_speculate(*el),
+                "Select arms must be effect-free and non-trapping"
+            );
+            let c_place = emit_term_eval(*c, interner, stmts, locals, next_temp_id, phi_remap);
             let th_place = emit_term_eval(*th, interner, stmts, locals, next_temp_id, phi_remap);
+            let el_place = emit_term_eval(*el, interner, stmts, locals, next_temp_id, phi_remap);
 
             let temp_name = format!("_sc_{}", *next_temp_id);
             *next_temp_id += 1;
@@ -500,7 +509,13 @@ fn emit_term_eval(
                 local: temp_name,
                 projections: vec![],
             };
-            stmts.push(Statement::Assign(place.clone(), Rvalue::Use(th_place)));
+            // Both arms are already evaluated as SSA values above, so a
+            // branchless select preserves the condition instead of silently
+            // returning the then-branch.
+            stmts.push(Statement::Assign(
+                place.clone(),
+                Rvalue::Select(c_place, th_place, el_place),
+            ));
             place
         }
         SymTerm::Phi(incoming, ty) => {

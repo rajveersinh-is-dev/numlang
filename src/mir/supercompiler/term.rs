@@ -188,6 +188,68 @@ impl TermInterner {
         t1 == t2
     }
 
+    /// True when `id` can be evaluated without observable effects and without
+    /// a possible trap (division/remainder by a non-constant or zero).
+    ///
+    /// Used before speculating both arms of a conditional: a call, heap
+    /// access, allocation or lazy closure in an untaken arm must not run.
+    pub fn is_safe_to_speculate(&self, id: SymTermId) -> bool {
+        let mut visited = std::collections::HashSet::new();
+        self.is_safe_to_speculate_inner(id, &mut visited)
+    }
+
+    fn is_safe_to_speculate_inner(
+        &self,
+        id: SymTermId,
+        visited: &mut std::collections::HashSet<SymTermId>,
+    ) -> bool {
+        if !visited.insert(id) {
+            return true;
+        }
+        match self.get(id) {
+            SymTerm::Call(..)
+            | SymTerm::Deref(_, _)
+            | SymTerm::Thunk(..)
+            | SymTerm::ClosureVal(..)
+            // `Ref` residualizes to an allocation: observable heap state.
+            | SymTerm::Ref(..) => false,
+            SymTerm::Binary(op, l, r, _) => {
+                // Division/remainder can trap (zero divisor, or i64::MIN / -1),
+                // so only a strictly positive constant divisor is speculatable.
+                if matches!(op, BinaryOp::Div | BinaryOp::Mod)
+                    && !matches!(self.get(*r), SymTerm::ConstInt(v, _) if *v > 0)
+                {
+                    return false;
+                }
+                self.is_safe_to_speculate_inner(*l, visited)
+                    && self.is_safe_to_speculate_inner(*r, visited)
+            }
+            SymTerm::Unary(_, x, _) | SymTerm::Discriminant(x, _) => {
+                self.is_safe_to_speculate_inner(*x, visited)
+            }
+            // A projected place may be a heap dereference at substitution time.
+            SymTerm::Var(place, _) => !place
+                .projections
+                .iter()
+                .any(|p| matches!(p, crate::mir::Projection::Deref)),
+            SymTerm::Constructor(_, _, fields, _) => fields
+                .iter()
+                .all(|&f| self.is_safe_to_speculate_inner(f, visited)),
+            SymTerm::Select(c, t, e, _) => {
+                self.is_safe_to_speculate_inner(*c, visited)
+                    && self.is_safe_to_speculate_inner(*t, visited)
+                    && self.is_safe_to_speculate_inner(*e, visited)
+            }
+            SymTerm::Phi(incoming, _) => incoming
+                .iter()
+                .all(|(_, t)| self.is_safe_to_speculate_inner(*t, visited)),
+            SymTerm::ConstInt(..)
+            | SymTerm::ConstFloat(..)
+            | SymTerm::ConstBool(..)
+            | SymTerm::ConstStr(..) => true,
+        }
+    }
+
     pub fn intern_const(&mut self, lit: TypedLiteral) -> SymTermId {
         match lit {
             TypedLiteral::Int(i, ty) => self.intern(SymTerm::ConstInt(i, ty)),
@@ -766,23 +828,32 @@ impl TermInterner {
                 (1, 1, h)
             }
             SymTerm::Binary(op, l, r, _) => {
-                let s = 1 + self.sizes[l.0] + self.sizes[r.0];
-                let d = 1 + std::cmp::max(self.depths[l.0], self.depths[r.0]);
+                let s = self.sizes[l.0]
+                    .saturating_add(self.sizes[r.0])
+                    .saturating_add(1);
+                let d = std::cmp::max(self.depths[l.0], self.depths[r.0]).saturating_add(1);
                 let mut h = fx_hash_step(6, binary_op_discriminant(*op));
                 h = fx_hash_step(h, self.hashes[l.0]);
                 h = fx_hash_step(h, self.hashes[r.0]);
                 (s, d, h)
             }
             SymTerm::Unary(op, inner, _) => {
-                let s = 1 + self.sizes[inner.0];
-                let d = 1 + self.depths[inner.0];
+                let s = self.sizes[inner.0].saturating_add(1);
+                let d = self.depths[inner.0].saturating_add(1);
                 let mut h = fx_hash_step(7, unary_op_discriminant(*op));
                 h = fx_hash_step(h, self.hashes[inner.0]);
                 (s, d, h)
             }
             SymTerm::Constructor(name, tag, fields, _) => {
-                let s = 1 + fields.iter().map(|f| self.sizes[f.0]).sum::<usize>();
-                let d = 1 + fields.iter().map(|f| self.depths[f.0]).max().unwrap_or(0);
+                let s = fields
+                    .iter()
+                    .fold(1usize, |acc, f| acc.saturating_add(self.sizes[f.0]));
+                let d = fields
+                    .iter()
+                    .map(|f| self.depths[f.0])
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut h = fx_hash_bytes(8, name.as_bytes());
                 h = fx_hash_step(h, *tag as u64);
                 for f in fields {
@@ -791,8 +862,15 @@ impl TermInterner {
                 (s, d, h)
             }
             SymTerm::Call(name, args, _) => {
-                let s = 1 + args.iter().map(|a| self.sizes[a.0]).sum::<usize>();
-                let d = 1 + args.iter().map(|a| self.depths[a.0]).max().unwrap_or(0);
+                let s = args
+                    .iter()
+                    .fold(1usize, |acc, a| acc.saturating_add(self.sizes[a.0]));
+                let d = args
+                    .iter()
+                    .map(|a| self.depths[a.0])
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut h = fx_hash_bytes(9, name.as_bytes());
                 for a in args {
                     h = fx_hash_step(h, self.hashes[a.0]);
@@ -800,23 +878,30 @@ impl TermInterner {
                 (s, d, h)
             }
             SymTerm::Select(c, t, e, _) => {
-                let s = 1 + self.sizes[c.0] + self.sizes[t.0] + self.sizes[e.0];
-                let d = 1 + std::cmp::max(
+                let s = self.sizes[c.0]
+                    .saturating_add(self.sizes[t.0])
+                    .saturating_add(self.sizes[e.0])
+                    .saturating_add(1);
+                let d = std::cmp::max(
                     self.depths[c.0],
                     std::cmp::max(self.depths[t.0], self.depths[e.0]),
-                );
+                )
+                .saturating_add(1);
                 let mut h = fx_hash_step(10, self.hashes[c.0]);
                 h = fx_hash_step(h, self.hashes[t.0]);
                 h = fx_hash_step(h, self.hashes[e.0]);
                 (s, d, h)
             }
             SymTerm::Phi(incoming, _) => {
-                let s = 1 + incoming.iter().map(|(_, t)| self.sizes[t.0]).sum::<usize>();
-                let d = 1 + incoming
+                let s = incoming
+                    .iter()
+                    .fold(1usize, |acc, (_, t)| acc.saturating_add(self.sizes[t.0]));
+                let d = incoming
                     .iter()
                     .map(|(_, t)| self.depths[t.0])
                     .max()
-                    .unwrap_or(0);
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut h = fx_hash_step(11, incoming.len() as u64);
                 for (bb, t) in incoming {
                     h = fx_hash_step(h, bb.0 as u64);
@@ -825,26 +910,33 @@ impl TermInterner {
                 (s, d, h)
             }
             SymTerm::Ref(inner, _) => {
-                let s = 1 + self.sizes[inner.0];
-                let d = 1 + self.depths[inner.0];
+                let s = self.sizes[inner.0].saturating_add(1);
+                let d = self.depths[inner.0].saturating_add(1);
                 let h = fx_hash_step(12, self.hashes[inner.0]);
                 (s, d, h)
             }
             SymTerm::Deref(inner, _) => {
-                let s = 1 + self.sizes[inner.0];
-                let d = 1 + self.depths[inner.0];
+                let s = self.sizes[inner.0].saturating_add(1);
+                let d = self.depths[inner.0].saturating_add(1);
                 let h = fx_hash_step(13, self.hashes[inner.0]);
                 (s, d, h)
             }
             SymTerm::Discriminant(inner, _) => {
-                let s = 1 + self.sizes[inner.0];
-                let d = 1 + self.depths[inner.0];
+                let s = self.sizes[inner.0].saturating_add(1);
+                let d = self.depths[inner.0].saturating_add(1);
                 let h = fx_hash_step(14, self.hashes[inner.0]);
                 (s, d, h)
             }
             SymTerm::ClosureVal(name, captured, _) => {
-                let s = 1 + captured.iter().map(|c| self.sizes[c.0]).sum::<usize>();
-                let d = 1 + captured.iter().map(|c| self.depths[c.0]).max().unwrap_or(0);
+                let s = captured
+                    .iter()
+                    .fold(1usize, |acc, c| acc.saturating_add(self.sizes[c.0]));
+                let d = captured
+                    .iter()
+                    .map(|c| self.depths[c.0])
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut h = fx_hash_bytes(15, name.as_bytes());
                 for c in captured {
                     h = fx_hash_step(h, self.hashes[c.0]);
@@ -852,8 +944,15 @@ impl TermInterner {
                 (s, d, h)
             }
             SymTerm::Thunk(body, captured, _) => {
-                let s = 1 + captured.iter().map(|c| self.sizes[c.0]).sum::<usize>();
-                let d = 1 + captured.iter().map(|c| self.depths[c.0]).max().unwrap_or(0);
+                let s = captured
+                    .iter()
+                    .fold(1usize, |acc, c| acc.saturating_add(self.sizes[c.0]));
+                let d = captured
+                    .iter()
+                    .map(|c| self.depths[c.0])
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 let mut h = fx_hash_bytes(16, body.as_bytes());
                 for c in captured {
                     h = fx_hash_step(h, self.hashes[c.0]);
@@ -1083,4 +1182,29 @@ fn format_place_str(p: &Place) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod saturation_tests {
+    use super::*;
+    use crate::typecheck::types::Type;
+
+    #[test]
+    fn tree_size_saturates_instead_of_overflowing() {
+        let mut interner = TermInterner::new();
+        let mut t = interner.intern(SymTerm::Var(
+            crate::mir::Place {
+                local: "x".to_string(),
+                projections: Vec::new(),
+            },
+            Type::I64,
+        ));
+        // Each step doubles the DAG's tree size; 80 steps overflow any usize.
+        for _ in 0..80 {
+            t = interner.intern_binary(crate::ast::BinaryOp::Add, t, t, Type::I64);
+        }
+        assert_eq!(interner.size(t), usize::MAX);
+        // Depth is unaffected by sharing and stays exact.
+        assert_eq!(interner.depth(t), 81);
+    }
 }

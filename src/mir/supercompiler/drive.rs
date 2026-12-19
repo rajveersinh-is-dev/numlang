@@ -2924,6 +2924,13 @@ impl<'a> SupercompilerDriver<'a> {
             if t_then == t_else {
                 return Some(t_then);
             }
+            // Only speculate a branchless select when both arms are free of
+            // effects and cannot trap; otherwise keep the call un-specialised.
+            if !self.interner.is_safe_to_speculate(t_then)
+                || !self.interner.is_safe_to_speculate(t_else)
+            {
+                return None;
+            }
             let sel = self
                 .interner
                 .intern_select(cond_imported, t_then, t_else, Type::I64);
