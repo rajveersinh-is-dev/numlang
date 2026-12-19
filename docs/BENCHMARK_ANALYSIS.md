@@ -3,6 +3,17 @@
 Statistical audit of the published NumLang supercompiler benchmark claims against the raw
 measurement CSV, under the frozen `BENCHMARK_CONTRACT.md` v1.0 decision rule.
 
+> **Correction (2026-12-19, autonomous audit).** This document was produced against an
+> earlier CSV vintage. The live `bench/data/showdown_results.csv` (byte-identical to
+> `showdown_results_sample.csv`) has SHA-256
+> `eaf0bf45caa144a6a2149fef06448182d9fb838df888757295bf6335b49bb921`, so every "live CSV"
+> hash below is stale and some verdicts no longer reproduce. In addition, the
+> order-statistic interval discussed below has been replaced by an exact
+> Hodges-Lehmann 95% interval (with a bootstrap cross-check) in
+> `scripts/ci_regression_guard.py`; the protocol, assumptions and remaining
+> limitations are documented in `docs/STATISTICS.md`. The analysis below is kept
+> unchanged as a historical record.
+
 ## 0. Provenance, snapshots, and concurrency
 
 | Item | Value |
