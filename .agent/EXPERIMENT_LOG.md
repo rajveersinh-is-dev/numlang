@@ -170,3 +170,10 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Cause: `acc_find_loop` checked only rvalue purity; `a[i] = v` has a pure `Use` rvalue but a projected destination, so the loop was replaced and the stores disappeared.
 - Fix: reject plans whose header/body contain projected destinations.
 - Evidence: wave1_pass_soundness_tests 8/8 (one documented ignored test); distillation 16/16; modular form 5/5; coupled 16/16; runtime audit 7/7.
+
+## E-023: SMT division test runtime (bounded)
+
+- Symptom: test_smt_division_and_remainder_semantics spent >28 CPU-minutes in the in-tree DPLL.
+- Finding: the DPLL has no learning; 64-bit bit-blasted division is intractable. The bit-blaster is also not width-general (at width 8 it returned a spurious counterexample for a valid identity), so lowering the width would not be sound.
+- Change: zero-divisor identities proved symbolically at 64 bits (fast); reconstruction identity checked concretely over 64-bit edge cases; symbolic 64-bit reconstruction kept as a documented ignored test.
+- Evidence: test finishes in 0.14s, 1 passed + 1 ignored.
