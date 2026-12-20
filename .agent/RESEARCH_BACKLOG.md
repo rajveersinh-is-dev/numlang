@@ -89,3 +89,10 @@ REJECTED.
 30a. **PARTIALLY FIXED - tree_flip driving cost.** Bisected to d101ff8; the speculation
     predicate is now memoized per term (driving +11.5ms -> +5.4ms vs old master).
     Remaining ~1.8% delta needs more runs to distinguish from noise.
+
+31. **OPEN - nested-loop CFA divergence.** `cfa_outer_s0` (outer 0..4 { s = outer; inner 0..n { s=(s+7)%100 } })
+    still diverges for N<=1 (base 3/10 vs SC 0/7). Residual shows the inner modular plan applied with
+    `__cfa_s0` baked as the constant 0 instead of the current `s`, so the plan is unsound when the
+    accumulator's entry value varies across an enclosing loop. Candidate fixes: reject a plan unless the
+    entry value is provably constant on every execution, or carry the entry value as a runtime Place and
+    bound the arithmetic accordingly. Evidence: wave1_pass_soundness_tests test_cfa_guards_side_effects_and_multiple_unknowns.
