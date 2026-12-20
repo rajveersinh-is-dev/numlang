@@ -133,3 +133,18 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Fix: memoize `is_safe_to_speculate` per term in the driver (`speculate_cache`; terms are immutable and hash-consed, so an answer cannot change during a drive).
 - After the fix: driving 298.9 ms (+5.4 ms vs old master, ~1.8%), i.e. about 60% of the regression recovered. Remaining delta is small and may be noise at n=5; not claimed as a win.
 - The earlier "9% tree_flip regression" from the whole-pipeline A/B is therefore mostly not in the supercompiler passes; the full-pipeline number was noisier than the profile.
+
+## E-017: Trap elision in supercompiled loops (fixed)
+
+- Reproduced: kernel with `t = 7 / z` in an unused accumulator traps on the baseline but the supercompiled binary returned 42.
+- Attribution: driving recorded only print/exit as observable; `dead_read_is_removable` treated every BinaryOp as dead-removable; `rvalue_has_side_effects` (DCE) ignored division.
+- Fix: Div/Mod with a non-positive-constant divisor are recorded as side effects, never removed as dead code, and loop collapse refuses unsafe divisors.
+- Evidence: the previously `#[ignore]`d wave-2 test is active and passes (wave2 7/7).
+
+## E-018: Modular recurrence extrapolation (fixed)
+
+- Reproduced: CFA kernel `s=(s+7)%100`, N=777: base 42, SC 171; residual contained `(n<<3)-n+3`, i.e. the modulus was dropped.
+- Attribution: history and n-way sample solvers fitted a wrap-free prefix. The n-way intrinsic is a plain integer linear system (mir_emit.rs:1022-1100), so it is only sound if the result is reduced afterwards.
+- Fix: modular loops use only modulus-carrying derivations from the history solver; n-way/coupled results are reduced by the loop's single constant modulus for accumulators that the loop reduces. Loops with a non-constant modulus skip sample-fitted solvers.
+- Evidence: coupled 16/16, runtime audit 7/7, modular form 5/5, general 3/3, closed form 7/7; wave-1 CFA 3 of the 4 previously failing cases now pass.
+- Remaining: `cfa_outer_s0` (nested loops) still diverges; separate issue.
