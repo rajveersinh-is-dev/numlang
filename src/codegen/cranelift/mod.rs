@@ -723,7 +723,7 @@ pub fn compile_to_obj_with_opt(
     should_optimize: bool,
 ) -> Result<Vec<u8>, CodegenError> {
     let compiler = CraneliftCompiler::new()?;
-    if should_optimize {
+    let result = if should_optimize {
         let mut optimized = program.clone();
         crate::opt::optimize_program(&mut optimized);
         compiler.compile_program(&optimized)
@@ -732,6 +732,20 @@ pub fn compile_to_obj_with_opt(
         crate::opt::monomorphize::monomorphize(&mut unopt);
         unopt.desugar_for_loops();
         compiler.compile_program(&unopt)
+    };
+    match result {
+        // The AST backend has no closure conversion (a lambda would become a
+        // null function pointer).  The MIR backend implements first-class
+        // functions by defunctionalization, so delegate this specific
+        // unsupported construct instead of emitting a crashing binary.
+        Err(CodegenError::UnsupportedOp(_)) => {
+            let mir = crate::mir::lower::lower_program(program);
+            // `compile_program` consumed the AST compiler; the fallback is
+            // rare, so build a fresh one rather than restructuring ownership.
+            let mir_compiler = CraneliftCompiler::new()?;
+            mir_compiler.compile_mir_program(&mir)
+        }
+        other => other,
     }
 }
 

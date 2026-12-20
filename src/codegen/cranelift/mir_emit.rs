@@ -1551,14 +1551,31 @@ impl CraneliftCompiler {
                         }
                     }
                     crate::mir::lower::Rvalue::FnPtr(name) => {
-                        let func_id = self.func_ids.get(name).ok_or_else(|| {
-                            CodegenError::BackendError(format!(
+                        if let Some(func_id) = self.func_ids.get(name) {
+                            let local_func =
+                                self.module.declare_func_in_func(*func_id, builder.func);
+                            builder.ins().func_addr(types::I64, local_func)
+                        } else if local_types.contains_key(name) {
+                            // A function-typed parameter/closure entry: its
+                            // runtime value already is the code pointer.
+                            get_place_value(
+                                &mut builder,
+                                &var_map,
+                                &array_slots,
+                                &aliases,
+                                &local_types,
+                                &self.struct_layouts,
+                                &crate::mir::Place {
+                                    local: name.clone(),
+                                    projections: vec![],
+                                },
+                            )
+                        } else {
+                            return Err(CodegenError::BackendError(format!(
                                 "Unknown fnptr target '{}' in MIR codegen for '{}'",
                                 name, func.name
-                            ))
-                        })?;
-                        let local_func = self.module.declare_func_in_func(*func_id, builder.func);
-                        builder.ins().func_addr(types::I64, local_func)
+                            )));
+                        }
                     }
                     _ => {
                         return Err(CodegenError::BackendError(format!(
@@ -1835,10 +1852,55 @@ impl CraneliftCompiler {
                 crate::mir::Terminator::Unreachable => {
                     builder.ins().trap(TrapCode::unwrap_user(1));
                 }
-                crate::mir::Terminator::IndirectCall { next, .. } => {
+                crate::mir::Terminator::IndirectCall {
+                    callee,
+                    args,
+                    dest,
+                    next,
+                } => {
                     let next_block = *block_map.get(next).ok_or_else(|| {
                         CodegenError::BackendError(format!("Block bb{} not found", next.0))
                     })?;
+                    // The callee value is a raw code pointer here: closures are
+                    // removed by defunctionalization before MIR codegen.
+                    let callee_val = get_place_value(
+                        &mut builder,
+                        &var_map,
+                        &array_slots,
+                        &aliases,
+                        &local_types,
+                        &self.struct_layouts,
+                        callee,
+                    );
+                    let mut sig = self.module.make_signature();
+                    let mut arg_vals = Vec::with_capacity(args.len());
+                    for a in args {
+                        let ty = local_types.get(&a.local).cloned().unwrap_or(Type::I64);
+                        sig.params.push(AbiParam::new(type_to_clif(ty)));
+                        arg_vals.push(get_place_value(
+                            &mut builder,
+                            &var_map,
+                            &array_slots,
+                            &aliases,
+                            &local_types,
+                            &self.struct_layouts,
+                            a,
+                        ));
+                    }
+                    let dest_ty = local_types.get(&dest.local).cloned().unwrap_or(Type::I64);
+                    let returns_value = dest_ty != Type::Void;
+                    if returns_value {
+                        sig.returns.push(AbiParam::new(type_to_clif(dest_ty)));
+                    }
+                    let sig_ref = builder.import_signature(sig);
+                    let call_inst = builder.ins().call_indirect(sig_ref, callee_val, &arg_vals);
+                    if returns_value {
+                        if let Some(&res) = builder.inst_results(call_inst).first() {
+                            if let Some(&(var, _)) = var_map.get(&dest.local) {
+                                builder.def_var(var, res);
+                            }
+                        }
+                    }
                     builder.ins().jump(next_block, &[]);
                 }
                 crate::mir::Terminator::Fork { left, right, join } => {

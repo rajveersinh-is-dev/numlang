@@ -123,3 +123,14 @@ REJECTED.
     cases (they passed before only because the AST stub emitted a null closure
     that was never called). Needs real indirect-call lowering (signature, args,
     result) and defunctionalization of remaining fn-pointer locals.
+
+32a. **PARTIALLY FIXED - MIR indirect calls.**
+    The Cranelift MIR backend now lowers `Terminator::IndirectCall` (signature from
+    argument/destination types, `call_indirect`, result stored into the destination)
+    and `Rvalue::FnPtr` falls back to a function-typed local's value. Verified:
+    defunctionalize 7/7, generic 4/4, mir_codegen 8/8, codegen 6/6, supercompiler 5/5,
+    differential validation 5/5. Remaining: `ho_ast_distillation_tests` compose5 and
+    closure-returning cases still fail because a generated `closure_stub` references a
+    function name `f` that is not a declared local (closure-conversion bug), not the
+    call lowering. The AST codegen now delegates unsupported lambdas to MIR at the
+    library entry point.
