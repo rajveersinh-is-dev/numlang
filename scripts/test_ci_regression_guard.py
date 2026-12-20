@@ -5,9 +5,13 @@ Run with:  python -m unittest scripts.test_ci_regression_guard -v
 (or:       python scripts/test_ci_regression_guard.py)
 """
 
+import contextlib
+import csv
+import io
 import math
 import random
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,6 +26,8 @@ from bench_stats import (
     parse_raw_rounds,
     percentile,
 )
+
+from ci_regression_guard import run_regression_guard
 
 
 class MannWhitneyTests(unittest.TestCase):
@@ -178,6 +184,68 @@ class RawRoundsParsingTests(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(parse_raw_rounds(""), [])
         self.assertEqual(parse_raw_rounds(None), [])
+
+
+class RegressionGuardPolicyTests(unittest.TestCase):
+    """End-to-end policy tests on synthetic CSVs (folding, skipping, vacuity)."""
+
+    HEADER = [
+        "benchmark_id", "group", "name", "expected_exit", "system",
+        "min_ns", "median_ns", "p95_ns", "geomean_ns", "status", "raw_rounds_ns",
+    ]
+
+    def _run(self, rows):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.csv"
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(self.HEADER)
+                for bid, system, median, rounds in rows:
+                    writer.writerow([
+                        bid, "G1: Deforestation", "synthetic", 0, system,
+                        median, median, median, median, "SUCCESS",
+                        ";".join(str(r) for r in rounds),
+                    ])
+            with contextlib.redirect_stdout(io.StringIO()):
+                return run_regression_guard(path)
+
+    @staticmethod
+    def _rounds(value, n=30):
+        return [value] * n
+
+    def test_no_regression_passes(self):
+        rows = [
+            ("a", "NumLang-Base", 1000, self._rounds(1000)),
+            ("a", "NumLang-SC", 990, self._rounds(990)),
+        ]
+        self.assertEqual(self._run(rows), 0)
+
+    def test_clear_regression_fails(self):
+        rows = [
+            ("a", "NumLang-Base", 1000, self._rounds(1000)),
+            ("a", "NumLang-SC", 5000, self._rounds(5000)),
+        ]
+        self.assertEqual(self._run(rows), 1)
+
+    def test_folded_cell_is_tolerated(self):
+        rows = [
+            ("folded", "NumLang-Base", 1000, self._rounds(1000)),
+            ("folded", "NumLang-SC", 100, self._rounds(100)),
+            ("normal", "NumLang-Base", 1000, self._rounds(1000)),
+            ("normal", "NumLang-SC", 990, self._rounds(990)),
+        ]
+        self.assertEqual(self._run(rows), 0)
+
+    def test_vacuous_run_is_not_reported_as_success(self):
+        # Fewer rounds than MIN_ROUNDS_FOR_CI on every cell: nothing is
+        # evaluable, so the guard must not claim success.
+        rows = [
+            ("a", "NumLang-Base", 1000, self._rounds(1000, n=5)),
+            ("a", "NumLang-SC", 990, self._rounds(990, n=5)),
+        ]
+        self.assertEqual(self._run(rows), 2)
+
+
 
 
 if __name__ == "__main__":
