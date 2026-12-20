@@ -192,3 +192,10 @@ REJECTED.
     original_paths_truncated. Fast validator suites pass per the subagent; two
     closed-form SMT searches are still running (>26 CPU-min, also >45 min on the
     unmodified baseline). Orchestrator verification and push are pending that job.
+
+1d. **P1.1 DONE (verified, with caveat).** Fail-closed validator: V-1/V-2/V-3/V-4/
+     V-6/V-9/V-10 + certificate hygiene. Evidence: filtered SMT suite 11 passed /
+     0 failed / 1 ignored (288.6s), polyhedral 5/5 (1.4s), fmt/clippy clean.
+     Caveat: the two closed-form mutant searches are intractable in the in-tree
+     DPLL (>45 min even on baseline) and were not run to completion; a CDCL core
+     is required (P2, open).
