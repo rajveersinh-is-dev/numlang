@@ -114,3 +114,12 @@ REJECTED.
     a single residual path (in-tree DPLL without learning), even with a cap of 8 path
     checks. Reverted rather than commit unverifiable work: a CDCL core (or far smaller
     bit-blasted obligations) is a prerequisite. The plan remains valid.
+
+32. **OPEN - Cranelift MIR backend does not execute indirect calls.**
+    `mir_emit.rs:1838-1843` jumps to `next` without computing the call result or
+    passing arguments; `Rvalue::FnPtr(name)` errors when the name is a
+    function-typed local (`Unknown fnptr target 'f'`). AST lambda -> MIR fallback
+    therefore fails for `ho_ast_distillation_tests` compose5/closure-returning
+    cases (they passed before only because the AST stub emitted a null closure
+    that was never called). Needs real indirect-call lowering (signature, args,
+    result) and defunctionalization of remaining fn-pointer locals.
