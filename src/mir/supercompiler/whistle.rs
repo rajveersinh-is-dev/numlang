@@ -1,8 +1,18 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::state::SymbolicState;
 use super::term::{SymTerm, SymTermId, TermInterner};
 use crate::mir::Place;
+
+thread_local! {
+    /// Scratch memo reused across embedding queries on this thread. Terms are
+    /// hash-consed and acyclic, so pairs are memoized exactly; clearing between
+    /// top-level queries keeps results independent while avoiding a fresh
+    /// allocation for every check.
+    static EMBED_MEMO: RefCell<HashMap<(SymTermId, SymTermId), bool>> =
+        RefCell::new(HashMap::new());
+}
 
 /// Fast homeomorphic embedding check: returns true if `t1` is homeomorphically embedded in `t2` (t1 ⊴ t2).
 ///
@@ -11,8 +21,11 @@ use crate::mir::Place;
 /// and coupling rules can revisit the same pair exponentially often on large
 /// shared terms.
 pub fn is_embedded(t1: SymTermId, t2: SymTermId, interner: &TermInterner) -> bool {
-    let mut memo: HashMap<(SymTermId, SymTermId), bool> = HashMap::new();
-    is_embedded_memo(t1, t2, interner, &mut memo)
+    EMBED_MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        memo.clear();
+        is_embedded_memo(t1, t2, interner, &mut memo)
+    })
 }
 
 fn is_embedded_memo(
