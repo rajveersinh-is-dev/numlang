@@ -3,37 +3,45 @@
 ## Environment
 
 - Repository: https://github.com/rajveersinh-is-dev/numlang
-- Branch: `agent/autonomous-improvements`, reconciled with `origin/master` (6166446) via merge `17a85a3`.
-- Latest autonomous commit: `3ad97a3` (2026-12-20)
-- Host: Windows, 12 logical CPUs, ~15.7 GB RAM
-- Rust stable 1.100.1, GNU host toolchain (`stable-x86_64-pc-windows-gnu`) because the MSVC linker is absent; MinGW-w64 binaries at `C:\tools\mingw64\bin`.
-- Lean via elan; Python 3; Node; dotnet.
-- Resource policy: `.agent/RESOURCE_POLICY.md`. `CARGO_BUILD_JOBS=6`; one heavy workload at a time; tests with `--test-threads=4`.
+- Branch: `agent/autonomous-improvements` (merged with origin/master 6166446 in `17a85a3`)
+- Head: `b29700c` (after the modular-soundness fixes)
+- Host: Windows, 12 logical CPUs, ~15.7 GB RAM; Rust stable 1.100.1 GNU host + MinGW-w64
+  at `C:\tools\mingw64\bin`; `CARGO_BUILD_JOBS=6`; one heavy workload at a time.
 
-## Verification status (latest)
+## Verification (latest)
 
-- `cargo fmt -- --check`: PASS (the whole tree was formatted in `a6abd6d`, merged into master as needed).
-- `cargo check --all-targets`: PASS.
-- `cargo clippy --all-targets -- -D warnings`: PASS (no warnings).
-- `cargo doc --no-deps --document-private-items` with `-D warnings`: PASS.
-- `python scripts/claims_lint.py`: PASS once pull-request refs are fetched (the ledger cites `0aa6825`, reachable only through `refs/pull/*` after the history rewrite).
-- `python scripts/ci_regression_guard.py`: PASS, 12 evaluated, 10 folded, 0 regressions.
-- `python scripts/test_ci_regression_guard.py`: 22 tests PASS.
-- Targeted suites green: distillation 16, algebraic reduction 12, symbolic supercompiler 10, MRSC 6, closed-form soundness 7, runtime audit 7, differential validation 5, whistle 6, array math 8, CLBG 6, higher-order 4, generic 4, defunctionalization 7, recurrence 3/16/11/5/7, strength reduction 10, termination witnesses 4.
-- Full `cargo test`: STILL EXCEEDS a 3-hour execution cap on this host, so it cannot be declared green. Remaining known failures are pre-existing at master:
-  - `test_smt_division_and_remainder_semantics` (in-tree DPLL spends >28 CPU-minutes on 64-bit bit-blasted division; incomplete solver).
-  - `test_translation_validator_catches_10_distinct_mutations` and other SMT tests are very slow.
-  - Various tests fail identically on unmodified master (verified in isolated worktrees): recurrence detection, termination witnesses (since fixed), generic HOF (since fixed), strength-reduce counts (since fixed).
+- `cargo fmt -- --check`: PASS (whole tree formatted).
+- `cargo check --all-targets`, `cargo clippy --all-targets -D warnings`,
+  `cargo doc --document-private-items` with `-D warnings`: PASS.
+- `python scripts/claims_lint.py`: PASS with complete refs.
+- `python scripts/ci_regression_guard.py` (exact Hodges-Lehmann): 0 regressions.
+- `python scripts/test_ci_regression_guard.py`: 22 PASS.
+- Suites: distillation 16, algebraic 12, symbolic 10, MRSC 6, closed form 7,
+  runtime audit 7, differential validation 5, whistle 6, array math 8, CLBG 6,
+  higher order 4, generic 4, defunctionalization 7, coupled recurrence 16,
+  general recurrence 3, polynomial recurrence 11, mutual collapse 5, modular form 5,
+  strength reduction 10, termination witness 4, wave-2 soundness 7.
+- wave-1 soundness: 7/8 (remaining: array-store divergence, see backlog).
+- Full `cargo test`: exceeds the execution cap on this host; CI's test stage is
+  structurally slow (in-tree DPLL needs >28 CPU-minutes on the 64-bit division test).
 
-## Active bottlenecks / next actions
+## CI
 
-1. CI `Run Tests` stage is structurally too slow for its 15-minute timeout; needs test tiering and/or a real CDCL solver. Do not hide by deleting tests.
-2. Translation validator soundness gaps (`validate.rs`) are the highest-value correctness item in the backlog.
-3. `tree_flip` driving cost: +11.5 ms attributed and reduced to +5.4 ms via a per-term speculation cache; remaining delta not yet distinguished from noise.
+- The pushed branch's earlier CI failed only at "Check Formatting"; that is fixed by
+  `a6abd6d` plus the whole-tree rustfmt commit.
+- Later gates now pass locally; the test stage remains the structural blocker.
 
-## Recent completed work
+## Open bottlenecks
 
-- Repository reconciled with master after PR #3 (merge 17a85a3).
-- `tree_flip` regression bisected with per-pass profiles; speculation check memoized (3ad97a3).
-- Strength-reduction accounting fixed and witness bookkeeping completed (1794579).
-- Earlier waves: HL regression guard, resource budget, embedding memo, distillation clone removal, order-2 recurrence restoration, closure MIR fallback, MinGW linker, mask fix, saturating term metrics, Select residualization.
+1. Array stores inside driven loops are lost (`cfa_array_side`).
+2. Translation validator soundness gaps.
+3. In-tree SMT solver incompleteness/slowness.
+4. `--threads` still not wired; parallel gate differs from sequential.
+5. tree_flip driving still +5.4 ms vs old master (down from +11.5 ms).
+
+## Recent accepted work
+
+Trap-preserving Div/Mod in driving and DCE; modulus-aware recurrence solving
+(linear-mod only for modular loops, n-way results reduced, non-negative guards);
+preheader entry-value invariant; speculation-check memoization; strength-reduction
+count semantics; witness bookkeeping; formatting.
