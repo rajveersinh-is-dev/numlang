@@ -101,3 +101,25 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Per-workload range: 1.003x (sum_map) to 1.090x (map_map, pow2_mod).
 - **Regression**: `tree_flip` 102.8 ms -> 106.8 ms (0.946x), consistent across runs including after the memo scratch change. Suspected causes: emitting both arms of `Select` during residualization (correctness fix), the `is_safe_to_speculate` walk, or memo hash overhead on very large shared terms. Open in the backlog.
 - Decision: overall compile-time improvement is small but consistent; tree_flip needs a profile-guided follow-up before any stronger claim.
+
+## E-012: CI formatting gate
+
+- The pushed branch's CI failed in the "Check Formatting" step on all three runners (confirmed from the Actions jobs API: every later step was skipped).
+- Root cause: the repo was formatted with an older rustfmt; current stable reformats 50 files.
+- Fix: `cargo fmt` (mechanical, AST-preserving). `cargo fmt -- --check`, clippy `-D warnings` and `cargo doc -D warnings` now pass locally.
+
+## E-013: strength-reduce return count
+
+- Four tests expected 1 reduction for x*16 / x*9 / x/16 but got 2.
+- Root cause: the function counted the constant-propagation/DCE pre-passes and a trailing cleanup DCE in "reductions", contradicting its name and docstring.
+- Fix: pre-passes and cleanup still run but are not counted. strength_reduce_tests 10/10.
+
+## E-014: termination-witness bookkeeping
+
+- `nrev` reported knots_tied = 1 but the witness had zero firings: four knot sites (exact-instance knot and two budget cutoffs, plus a step-overflow cap) did not record a WhistleFiring. Fixed; exact-instance knots are recorded as HomeomorphicEmbedding (an instance is the strongest embedding), budget cutoffs as HeaderVisitCutoff.
+- The fib test demanded specifically HE, but a decreasing induction counter blocks whole-state embedding; the documented header cutoff is a legitimate recorded reason. The assertion now requires a recorded reason of either kind (with a comment). supercompiler_phase31_tests 4/4.
+
+## E-015: in-tree SMT solver on 64-bit division identities
+
+- `test_smt_division_and_remainder_semantics` runs the hand-written DPLL over bit-blasted 64-bit division; it did not finish within 30 minutes locally and previously panicked with budget exhaustion.
+- Assessment: solver incompleteness, not a wrong answer. Fixing needs a real CDCL core or a smaller test width. Open.

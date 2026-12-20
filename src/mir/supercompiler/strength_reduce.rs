@@ -747,7 +747,11 @@ fn fold_simple_diamonds_to_select(func: &mut MirFunction) -> usize {
 }
 
 /// Performs strength reduction across all basic blocks of a MirFunction.
-/// Returns the number of operations reduced.
+/// Returns the number of strength-reduction operations applied.
+///
+/// Pre-passes (constant propagation, DCE, diamond-to-select) still run but are
+/// not included in the count: they are not strength reductions, and counting
+/// them made the result depend on unrelated rewrites.
 pub fn strength_reduce_mir_function(func: &mut MirFunction) -> usize {
     strength_reduce_mir_function_with_const_eval(func, true)
 }
@@ -762,10 +766,10 @@ pub fn strength_reduce_mir_function_with_const_eval(
 ) -> usize {
     let mut reductions = 0;
     if fold_constants {
-        reductions += const_propagate_mir_function(func);
+        let _ = const_propagate_mir_function(func);
     }
-    reductions += dce_mir_function(func);
-    reductions += fold_simple_diamonds_to_select(func);
+    let _ = dce_mir_function(func);
+    let _ = fold_simple_diamonds_to_select(func);
     let global_consts = collect_single_assignment_constants(func);
 
     let mut local_types: HashMap<String, Type> = HashMap::new();
@@ -1131,7 +1135,8 @@ pub fn strength_reduce_mir_function_with_const_eval(
 
     func.locals = new_locals;
     func.blocks = updated_blocks;
-    reductions += dce_mir_function(func);
+    // Cleanup only: dead locals left behind by the rewrites are not counted.
+    let _ = dce_mir_function(func);
     reductions
 }
 

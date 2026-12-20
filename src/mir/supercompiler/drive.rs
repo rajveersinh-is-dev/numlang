@@ -737,6 +737,11 @@ impl<'a> SupercompilerDriver<'a> {
                                 {
                                     self.stats.knots_tied += 1;
                                     self.nodes[node_id.0].edges.push(ProcessEdge::Knot(anc_id));
+                                    self.witness.firings.push(WhistleFiring {
+                                        from_id: node_id,
+                                        ancestor_id: anc_id,
+                                        kind: WhistleKind::HeaderVisitCutoff,
+                                    });
                                     return;
                                 }
                             }
@@ -1575,9 +1580,16 @@ impl<'a> SupercompilerDriver<'a> {
             for &anc_id in ancestor_stack.iter().rev() {
                 let anc_state = &self.nodes[anc_id.0].state;
                 if is_instance_of(anc_state, &next_state, &self.active_places) {
-                    // Knot tied! Fold back to ancestor loop header
+                    // Knot tied! Fold back to ancestor loop header.  An exact
+                    // instance is the strongest possible embedding, so it is
+                    // recorded as a homeomorphic-embedding firing.
                     self.stats.knots_tied += 1;
                     self.nodes[from_id.0].edges.push(ProcessEdge::Knot(anc_id));
+                    self.witness.firings.push(WhistleFiring {
+                        from_id,
+                        ancestor_id: anc_id,
+                        kind: WhistleKind::HomeomorphicEmbedding,
+                    });
                     return;
                 }
             }
@@ -1589,6 +1601,11 @@ impl<'a> SupercompilerDriver<'a> {
                 if self.nodes[anc_id.0].state.block == next_state.block {
                     self.stats.knots_tied += 1;
                     self.nodes[from_id.0].edges.push(ProcessEdge::Knot(anc_id));
+                    self.witness.firings.push(WhistleFiring {
+                        from_id,
+                        ancestor_id: anc_id,
+                        kind: WhistleKind::HeaderVisitCutoff,
+                    });
                     return;
                 }
             }
@@ -1597,6 +1614,11 @@ impl<'a> SupercompilerDriver<'a> {
                 self.nodes[from_id.0]
                     .edges
                     .push(ProcessEdge::Knot(first_anc));
+                self.witness.firings.push(WhistleFiring {
+                    from_id,
+                    ancestor_id: first_anc,
+                    kind: WhistleKind::HeaderVisitCutoff,
+                });
                 return;
             }
         }
