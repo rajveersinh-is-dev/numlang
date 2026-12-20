@@ -198,3 +198,18 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   (0.82 s) and are no longer ignored, polyhedral 5/5, fmt/clippy clean.
 - Honest limitation: canonical pigeonhole is still faster under the old DPLL heuristic;
   random 3-SAT n=100/m=440 shows CDCL ~200x faster.
+
+## E-026: Reverse simulation direction (equivalence)
+
+- Before: only refinement (res ? orig) was proved, so a residual that deleted a
+  behaviour certified.
+- Change: symmetric reverse obligation (orig ? res) with the same CDCL-backed VC;
+  certificate only when both hold; OutputMismatch carries the direction; original-side
+  truncation now fails closed because the reverse direction needs the complete original
+  enumeration.
+- Evidence (orchestrator-verified): translation_equivalence_tests 5/5 (identity
+  certifies; deleted behaviour rejected by reverse; added behaviour and changed return
+  rejected by forward; truncated original fails closed), SMT suite 15 passed / 0 failed /
+  1 ignored (14.4 s), polyhedral 5/5, cdcl 6/6, fmt/clippy clean.
+- Limitation: loop-heavy originals that truncate can no longer certify; equivalence is
+  under partial correctness.

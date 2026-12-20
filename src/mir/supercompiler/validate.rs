@@ -2364,16 +2364,48 @@ pub struct ValidationCertificate {
     pub function_name: String,
     pub original_blocks: usize,
     pub residual_blocks: usize,
-    /// Number of residual return paths that were checked (each one against
-    /// the disjunction of the enumerated original paths).
+    /// Number of path obligations discharged in both directions: one per
+    /// residual path (`res ⊆ orig`) plus one per original path (`orig ⊆ res`).
     pub paths_verified: usize,
     pub is_certified: bool,
     pub smt_queries_proved: usize,
-    /// The original enumeration hit its path/depth bounds. The simulation
-    /// obligation then ranges over fewer original paths than really exist,
-    /// which makes the obligation *stronger*: a `Valid` result is still
-    /// sound, but an `Invalid` one may be a false alarm.
+    /// Always `false` on an issued certificate. A truncated original
+    /// enumeration is sound for the forward direction but cannot justify the
+    /// reverse direction, so `verify` now fails closed with
+    /// [`ValidationError::IncompleteAnalysis`] instead of certifying. The
+    /// field is retained for API compatibility and records that fact.
     pub original_paths_truncated: bool,
+}
+
+/// The simulation direction a path obligation is discharging.
+///
+/// Equivalence is the conjunction of both directions; a certificate is only
+/// issued when both have been proved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimulationDirection {
+    /// Forward direction `res ⊆ orig`: every residual behaviour must be
+    /// realized by some original path. Rejects a residual that *adds* or
+    /// *changes* behaviour.
+    ResidualRefinesOriginal,
+    /// Reverse direction `orig ⊆ res`: every original behaviour must be
+    /// realized by some residual path. Rejects a residual that *deletes*
+    /// behaviour.
+    OriginalRefinesResidual,
+}
+
+impl fmt::Display for SimulationDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SimulationDirection::ResidualRefinesOriginal => write!(
+                f,
+                "residual ⊆ original (residual behaviour not matched by the original)"
+            ),
+            SimulationDirection::OriginalRefinesResidual => write!(
+                f,
+                "original ⊆ residual (original behaviour not matched by the residual)"
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2388,8 +2420,13 @@ pub enum ValidationError {
         block: BasicBlockId,
         reason: String,
     },
+    /// A behaviour on one side of the equivalence is not realized by the
+    /// other. `direction` names which simulation obligation failed, so a
+    /// deleted behaviour (`OriginalRefinesResidual`) is distinguishable from
+    /// an added or changed one (`ResidualRefinesOriginal`).
     OutputMismatch {
         func: String,
+        direction: SimulationDirection,
         expected: String,
         actual: String,
     },
@@ -2459,13 +2496,14 @@ impl fmt::Display for ValidationError {
             }
             ValidationError::OutputMismatch {
                 func,
+                direction,
                 expected,
                 actual,
             } => {
                 write!(
                     f,
-                    "Semantic equivalence violation in `{}`: expected `{}`, got `{}`",
-                    func, expected, actual
+                    "Semantic equivalence violation in `{}` ({}): expected `{}`, got `{}`",
+                    func, direction, expected, actual
                 )
             }
             ValidationError::InvariantViolation {
@@ -2586,15 +2624,22 @@ impl<'a> TranslationValidator<'a> {
         self
     }
 
-    /// Checks the *refinement* relation `res ⊑ orig`: every return behaviour
-    /// of the residual is matched by an original path with the same guard and
-    /// the same return value. This is one-directional simulation, not
-    /// equivalence -- the residual is allowed to have fewer behaviours.
+    /// Checks behavioural **equivalence** `res ≡ orig`: every return
+    /// behaviour of the residual is matched by an original path with the same
+    /// guard and the same return value (`res ⊆ orig`), *and* every return
+    /// behaviour of the original is matched by a residual path
+    /// (`orig ⊆ res`).
     ///
-    /// A certificate is only issued when the residual enumeration is complete.
-    /// The original enumeration may be truncated (that only makes each
-    /// per-path obligation stronger), and the fact is recorded on the
-    /// certificate as [`ValidationCertificate::original_paths_truncated`].
+    /// Both directions are mandatory for a certificate:
+    /// - `res ⊆ orig` rejects a residual that *adds* or *changes* behaviour;
+    /// - `orig ⊆ res` rejects a residual that *deletes* behaviour.
+    ///
+    /// A certificate is only issued when **both** enumerations are complete.
+    /// A truncated residual enumeration was always uncertifiable. A truncated
+    /// original enumeration is sound for the forward direction (fewer original
+    /// paths make the obligation stronger), but the reverse direction needs
+    /// every original behaviour, so it now fails closed with
+    /// [`ValidationError::IncompleteAnalysis`] instead of certifying.
     pub fn verify(&mut self) -> Result<ValidationCertificate, ValidationError> {
         // 1. Signature check
         if self.orig.params.len() != self.res.params.len() {
@@ -2633,72 +2678,105 @@ impl<'a> TranslationValidator<'a> {
         let orig_paths = orig_enum.paths;
         let res_paths = res_enum.paths;
 
-        if res_paths.is_empty() {
-            if has_reachable_return(self.res) {
-                return Err(ValidationError::IncompleteAnalysis {
-                    func: self.res.name.clone(),
-                    message: "no return path was enumerated although a return is reachable"
-                        .to_string(),
-                });
-            }
-            // The residual never returns. Under partial correctness its
-            // behaviour set is empty, so it is vacuously refined by anything
-            // the original may do (including divergence on both sides).
-            return Ok(ValidationCertificate {
-                function_name: self.orig.name.clone(),
-                original_blocks: self.orig.blocks.len(),
-                residual_blocks: self.res.blocks.len(),
-                paths_verified: 0,
-                is_certified: true,
-                smt_queries_proved: 0,
-                original_paths_truncated,
+        if res_paths.is_empty() && has_reachable_return(self.res) {
+            return Err(ValidationError::IncompleteAnalysis {
+                func: self.res.name.clone(),
+                message: "no return path was enumerated although a return is reachable".to_string(),
             });
         }
 
-        if orig_paths.is_empty() {
-            return Err(ValidationError::PathDivergence {
-                func: self.orig.name.clone(),
-                block: BasicBlockId(0),
-                reason: "Residual produces execution paths where original has no reachable paths"
-                    .to_string(),
-            });
-        }
-
-        // 3. For each residual path, prove simulation preorder:
-        //    C_res(x) => \/_{orig_i} (C_orig_i(x) /\ R_res(x) == R_orig_i(x))
-        //    Negation to find counterexample:
-        //    C_res(x) /\ /\_i ~(C_orig_i(x) /\ R_res(x) == R_orig_i(x))
         let mut smt_proved = 0;
 
-        for res_path in &res_paths {
-            let res_cond = BoolFormula::and_all(res_path.conditions.clone());
-            let res_ret = res_path.return_val.clone();
+        // 3. Forward direction `res ⊆ orig`. This runs even when the original
+        //    enumeration is empty or truncated: an empty original side simply
+        //    yields the obligation `C_res => false` for each residual path.
+        self.check_simulation(
+            SimulationDirection::ResidualRefinesOriginal,
+            &res_paths,
+            &orig_paths,
+            &mut smt_proved,
+        )?;
 
-            let mut orig_sim_disj = Vec::new();
-            for orig_path in &orig_paths {
-                let orig_cond = BoolFormula::and_all(orig_path.conditions.clone());
+        // 4. The reverse direction quantifies over ALL original behaviours, so
+        //    an incomplete original enumeration makes it unprovable. Fail
+        //    closed rather than certifying from an under-approximation.
+        if original_paths_truncated {
+            return Err(ValidationError::IncompleteAnalysis {
+                func: self.orig.name.clone(),
+                message: format!(
+                    "original path enumeration hit its bounds after {} path(s) \
+                     (max_paths=128, max_depth=64); the reverse direction \
+                     (original ⊆ residual) cannot be concluded from an \
+                     incomplete original enumeration",
+                    orig_paths.len()
+                ),
+            });
+        }
+
+        // 5. Reverse direction `orig ⊆ res`: rejects a residual that deletes a
+        //    behaviour. Together with step 3 this establishes equivalence.
+        self.check_simulation(
+            SimulationDirection::OriginalRefinesResidual,
+            &orig_paths,
+            &res_paths,
+            &mut smt_proved,
+        )?;
+
+        Ok(ValidationCertificate {
+            function_name: self.orig.name.clone(),
+            original_blocks: self.orig.blocks.len(),
+            residual_blocks: self.res.blocks.len(),
+            paths_verified: res_paths.len() + orig_paths.len(),
+            is_certified: true,
+            smt_queries_proved: smt_proved,
+            original_paths_truncated: false,
+        })
+    }
+
+    /// Discharges one simulation direction. For every `lhs` path it proves
+    ///
+    /// ```text
+    /// C_lhs(x) => \/_{rhs_j} ( C_rhs_j(x) /\ R_lhs(x) == R_rhs_j(x) )
+    /// ```
+    ///
+    /// which is exactly `lhs ⊆ rhs` as a behaviour relation. The negation is
+    /// handed to the same QF_BV decision procedure used everywhere else.
+    fn check_simulation(
+        &self,
+        direction: SimulationDirection,
+        lhs_paths: &[FunctionPath],
+        rhs_paths: &[FunctionPath],
+        smt_proved: &mut usize,
+    ) -> Result<(), ValidationError> {
+        for lhs_path in lhs_paths {
+            let lhs_cond = BoolFormula::and_all(lhs_path.conditions.clone());
+            let lhs_ret = lhs_path.return_val.clone();
+
+            let mut rhs_sim_disj = Vec::new();
+            for rhs_path in rhs_paths {
+                let rhs_cond = BoolFormula::and_all(rhs_path.conditions.clone());
                 let ret_eq = BoolFormula::Eq(
-                    Box::new(res_ret.clone()),
-                    Box::new(orig_path.return_val.clone()),
+                    Box::new(lhs_ret.clone()),
+                    Box::new(rhs_path.return_val.clone()),
                 );
-                orig_sim_disj.push(BoolFormula::and_all(vec![orig_cond, ret_eq]));
+                rhs_sim_disj.push(BoolFormula::and_all(vec![rhs_cond, ret_eq]));
             }
 
             let sim_obligation = BoolFormula::Implies(
-                Box::new(res_cond),
-                Box::new(BoolFormula::or_all(orig_sim_disj)),
+                Box::new(lhs_cond),
+                Box::new(BoolFormula::or_all(rhs_sim_disj)),
             );
 
             match check_formula_validity(&sim_obligation) {
                 ValidityResult::Valid => {
-                    smt_proved += 1;
+                    *smt_proved += 1;
                 }
                 ValidityResult::Incomplete => {
                     return Err(ValidationError::SolverIncomplete {
                         func: self.orig.name.clone(),
                         message: format!(
-                            "simulation obligation for residual path {:?} exceeded the SMT search budget",
-                            res_path.blocks
+                            "{} obligation for path {:?} exceeded the SMT search budget",
+                            direction, lhs_path.blocks
                         ),
                     });
                 }
@@ -2708,38 +2786,62 @@ impl<'a> TranslationValidator<'a> {
                         .map(|(k, v)| format!("{}={}", k, v))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let orig_eval_str = orig_paths
-                        .first()
-                        .and_then(|p| p.return_val.eval_concrete(&counterexample))
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| {
-                            format!("{:?}", orig_paths.first().map(|p| &p.return_val))
-                        });
-                    let res_eval_str = res_ret
-                        .eval_concrete(&counterexample)
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| format!("{:?}", res_ret));
+                    let lhs_val = path_return_value(lhs_path, &counterexample);
+                    let rhs_vals = enabled_return_values(rhs_paths, &counterexample);
+                    // `expected` is always what the original produces and
+                    // `actual` what the residual produces, independent of the
+                    // direction being checked.
+                    let (expected, actual) = match direction {
+                        SimulationDirection::ResidualRefinesOriginal => (rhs_vals, lhs_val),
+                        SimulationDirection::OriginalRefinesResidual => (lhs_val, rhs_vals),
+                    };
 
                     return Err(ValidationError::OutputMismatch {
                         func: self.orig.name.clone(),
-                        expected: format!("{} (under {})", orig_eval_str, model_str),
-                        actual: format!("{} (under {})", res_eval_str, model_str),
+                        direction,
+                        expected: format!("{} (under {})", expected, model_str),
+                        actual: format!("{} (under {})", actual, model_str),
                     });
                 }
             }
         }
+        Ok(())
+    }
+}
 
-        Ok(ValidationCertificate {
-            function_name: self.orig.name.clone(),
-            original_blocks: self.orig.blocks.len(),
-            residual_blocks: self.res.blocks.len(),
-            // Every certified path is a residual path; `orig_paths` is only
-            // the witness set used to discharge them.
-            paths_verified: res_paths.len(),
-            is_certified: true,
-            smt_queries_proved: smt_proved,
-            original_paths_truncated,
-        })
+/// Concrete return value of a single path under a model, or its symbolic
+/// form when the model does not assign every variable.
+fn path_return_value(path: &FunctionPath, model: &HashMap<String, u64>) -> String {
+    path.return_val
+        .eval_concrete(model)
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| format!("{:?}", path.return_val))
+}
+
+/// Distinct concrete return values of the paths whose guard holds under the
+/// model. Used to describe what the other side of an equivalence could return
+/// at a counterexample.
+fn enabled_return_values(paths: &[FunctionPath], model: &HashMap<String, u64>) -> String {
+    let mut values: Vec<String> = Vec::new();
+    for path in paths {
+        let guard_holds = path
+            .conditions
+            .iter()
+            .all(|c| c.eval_concrete(model) == Some(true));
+        if !guard_holds {
+            continue;
+        }
+        if let Some(v) = path.return_val.eval_concrete(model) {
+            let s = v.to_string();
+            if !values.contains(&s) {
+                values.push(s);
+            }
+        }
+    }
+    if values.is_empty() {
+        "<no enabled path>".to_string()
+    } else {
+        values.join(" | ")
     }
 }
 
