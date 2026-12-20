@@ -183,3 +183,12 @@ REJECTED.
      (which hit SolverIncomplete). Orchestrator-verified: polyhedral 5/5 (1.9s, was
      363s), deep recursion 6/6, equivalence 3/3, fmt/clippy clean.
      REMAINING: a complete suite run; validator P1.1 phase.
+
+1c. **TESTING (in flight) - validator P1.1 implementation.**
+    Subagent diff in validate.rs (+443/-152): V-4 fabricated path removed,
+    V-6 missing residual function errors, V-1 Select modelled / others fail closed,
+    V-2 projections fail closed, V-10 IndirectCall/Fork fail closed, V-3 residual
+    truncation fatal, V-9 guarded inlining, certificate records
+    original_paths_truncated. Fast validator suites pass per the subagent; two
+    closed-form SMT searches are still running (>26 CPU-min, also >45 min on the
+    unmodified baseline). Orchestrator verification and push are pending that job.
