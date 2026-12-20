@@ -283,6 +283,31 @@ pub fn supercompile_mir_program_with_cache(
     parallel_residualize: bool,
     opt_cache: Option<&SpecializationCache>,
 ) -> SupercompilerStats {
+    supercompile_mir_program_with_cache_and_threads(
+        program,
+        mode,
+        objective,
+        parallel_residualize,
+        opt_cache,
+        0,
+    )
+}
+
+/// Supercompiles an entire MIR program like [`supercompile_mir_program_with_cache`],
+/// but lets the caller request `threads` workers for the per-function Pass 2 loop.
+///
+/// `threads == 0` means "sequential", preserving the behaviour of
+/// [`supercompile_mir_program_with_cache`].  The request is clamped by the
+/// process-wide resource budget, and parallelism is disabled while profiling or
+/// when the specialization cache is used with non-unique function names.
+pub fn supercompile_mir_program_with_cache_and_threads(
+    program: &mut MirProgram,
+    mode: SupercompileMode,
+    objective: &str,
+    parallel_residualize: bool,
+    opt_cache: Option<&SpecializationCache>,
+    threads: usize,
+) -> SupercompilerStats {
     let mut total_stats = SupercompilerStats::default();
     sc_profile_begin();
 
@@ -355,21 +380,54 @@ pub fn supercompile_mir_program_with_cache(
     }
 
     sc_timed!(ScPass::Pass2, {
-        for func in &mut program.functions {
-            // Distilled functions still need Pass 2: global distillation fuses call
-            // compositions but does not run symbolic driving / recurrence solving.
-            // Skipping them here caused dynamic recurrence collapses to regress.
-            let delta = supercompile_one_function_pass2(
-                func,
-                mode,
-                objective,
-                parallel_residualize,
-                &funcs_snapshot,
-                &funcs_map,
-                opt_cache,
-                guard_active,
-            );
-            accumulate_pass2_stats(&mut total_stats, &delta);
+        // The specialization cache is keyed by function name, so concurrent
+        // workers may only share it when every name is unique.  Profiling is
+        // thread-local, so it also forces the sequential path.
+        let workers = if opt_cache.is_some() && !function_names_unique(&funcs_snapshot) {
+            1
+        } else {
+            parallel::resolve_worker_count(threads, program.functions.len(), sc_profile_enabled())
+        };
+        if workers <= 1 {
+            for func in &mut program.functions {
+                // Distilled functions still need Pass 2: global distillation fuses call
+                // compositions but does not run symbolic driving / recurrence solving.
+                // Skipping them here caused dynamic recurrence collapses to regress.
+                let delta = supercompile_one_function_pass2(
+                    func,
+                    mode,
+                    objective,
+                    parallel_residualize,
+                    &funcs_snapshot,
+                    &funcs_map,
+                    opt_cache,
+                    guard_active,
+                );
+                accumulate_pass2_stats(&mut total_stats, &delta);
+            }
+        } else {
+            // Every function is specialised against the same pre-Pass-2
+            // snapshot, so processing them out of order cannot change any
+            // individual result; the ordered map and per-function deltas keep
+            // the final program and statistics identical to the sequential path.
+            let funcs = std::mem::take(&mut program.functions);
+            let processed = parallel::parallel_map_ordered(funcs, workers, |_idx, mut func| {
+                let delta = supercompile_one_function_pass2(
+                    &mut func,
+                    mode,
+                    objective,
+                    parallel_residualize,
+                    &funcs_snapshot,
+                    &funcs_map,
+                    opt_cache,
+                    guard_active,
+                );
+                (func, delta)
+            });
+            for (func, delta) in processed {
+                program.functions.push(func);
+                accumulate_pass2_stats(&mut total_stats, &delta);
+            }
         }
     });
 
@@ -416,7 +474,7 @@ pub fn supercompile_mir_program_with_cache(
 /// for a single function and returns the statistics delta to be accumulated.
 ///
 /// Extracted verbatim from the Pass 2 loop of
-/// [`supercompile_mir_program_with_cache`]. It deliberately leaves
+/// [`supercompile_mir_program_with_cache_and_threads`]. It deliberately leaves
 /// `time_spent_ms` untouched, exactly as the loop always did.
 #[allow(clippy::too_many_arguments)]
 fn supercompile_one_function_pass2(
@@ -731,6 +789,15 @@ fn supercompile_one_function_pass2(
             }
         }
     }
+}
+
+/// Returns true when every function name in `funcs` is distinct.
+///
+/// The specialization cache is keyed by function name, so it may only be
+/// shared by concurrent workers when no two functions collide.
+fn function_names_unique(funcs: &[MirFunction]) -> bool {
+    let mut names = std::collections::HashSet::with_capacity(funcs.len());
+    funcs.iter().all(|f| names.insert(f.name.as_str()))
 }
 
 /// Accumulates a per-function Pass 2 delta into the program-wide totals.

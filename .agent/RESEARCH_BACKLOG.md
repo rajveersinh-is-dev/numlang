@@ -160,3 +160,11 @@ REJECTED.
      runtime audit 7/7. NEXT (step 3): add `resolve_worker_count`,
      `run_pass2_parallel` and `supercompile_mir_program_with_cache_and_threads`,
      keeping the default `--threads 0` sequential; then equivalence tests.
+
+20c. **Step 3 DONE**: `supercompile_mir_program_with_cache_and_threads` +
+     `run_pass2` parallel dispatch (mod.rs:303, 382-431), `resolve_worker_count`
+     (parallel.rs:208), cache-unique-names and profiling guards, and
+     tests/parallel_equivalence_tests.rs (3/3). Orchestrator-verified: fmt/clippy
+     clean, equivalence 3/3, deep recursion 6/6, supercompiler 5/5. NEXT (step 7):
+     plumb `threads` from src/main.rs through codegen so `--threads N` reaches the
+     new entry point, and update the help text (0 = sequential).

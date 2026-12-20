@@ -198,6 +198,21 @@ pub fn supercompile_mir_program_parallel(
     stats
 }
 
+/// Resolves how many workers a parallel map may actually use.
+///
+/// Returns `1` when no parallelism was requested (`requested == 0`), when
+/// profiling is active (the supercompiler profile is thread-local, so work
+/// must stay on the caller thread), or when there is nothing to parallelise
+/// (`work_items <= 1`).  Otherwise the request is clamped by the process-wide
+/// resource budget via [`crate::resource::worker_count`].
+pub fn resolve_worker_count(requested: usize, work_items: usize, profiling: bool) -> usize {
+    if requested == 0 || profiling || work_items <= 1 {
+        1
+    } else {
+        crate::resource::worker_count(requested, work_items)
+    }
+}
+
 /// Maps `f` over `items` on at most `workers` scoped threads and returns the
 /// results in input order.
 ///
@@ -312,5 +327,17 @@ mod ordered_parallel_tests {
             }
             v
         });
+    }
+
+    #[test]
+    fn resolve_worker_count_respects_sequential_cases() {
+        // No request, profiling, and a single work item all stay sequential.
+        assert_eq!(resolve_worker_count(0, 100, false), 1);
+        assert_eq!(resolve_worker_count(8, 100, true), 1);
+        assert_eq!(resolve_worker_count(1, 100, false), 1);
+        // An explicit request is still bounded by the global resource budget.
+        assert!(
+            resolve_worker_count(1000, 100, false) <= crate::resource::global().max_worker_threads
+        );
     }
 }
