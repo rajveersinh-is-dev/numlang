@@ -442,36 +442,38 @@ fn solve_gaussian_integer(equations: &[Vec<i64>], targets: &[i64]) -> Option<Vec
         let Some(r) = best_r else {
             continue;
         };
-        aug.swap(pivot_row, r);
-        let p_val = aug[pivot_row][col];
-        pivot_cols.push((pivot_row, col));
+        let pr = pivot_row;
+        aug.swap(pr, r);
+        let p_val = aug[pr][col];
+        pivot_cols.push((pr, col));
+        pivot_row = pr + 1;
 
-        for row_idx in (pivot_row + 1)..m {
-            if aug[row_idx][col] != 0 {
-                let factor = aug[row_idx][col];
-                let pivot_vals: Vec<i128> = aug[pivot_row][col..=d].to_vec();
-                for (target, &p_c) in aug[row_idx][col..=d].iter_mut().zip(pivot_vals.iter()) {
+        // Full column rank: the triangular system is complete. Rows below are
+        // no longer eliminated; they are verified against the solution instead.
+        if pivot_row == d {
+            break;
+        }
+
+        // Copy the pivot row slice once for the whole elimination pass.
+        let pivot_vals: Vec<i128> = aug[pr][col..=d].to_vec();
+        for row in aug.iter_mut().take(m).skip(pr + 1) {
+            if row[col] != 0 {
+                let factor = row[col];
+                for (target, &p_c) in row[col..=d].iter_mut().zip(pivot_vals.iter()) {
                     let term1 = target.checked_mul(p_val)?;
                     let term2 = p_c.checked_mul(factor)?;
                     *target = term1.checked_sub(term2)?;
                 }
                 let mut g: i128 = 0;
-                for &val in &aug[row_idx][col..=d] {
+                for &val in &row[col..=d] {
                     g = gcd(g, val);
                 }
                 if g > 1 {
-                    for val in &mut aug[row_idx][col..=d] {
+                    for val in &mut row[col..=d] {
                         *val /= g;
                     }
                 }
             }
-        }
-        pivot_row += 1;
-    }
-
-    for row in aug.iter().take(m).skip(pivot_row) {
-        if row[d] != 0 {
-            return None;
         }
     }
 
@@ -487,6 +489,19 @@ fn solve_gaussian_integer(equations: &[Vec<i64>], targets: &[i64]) -> Option<Vec
             return None;
         }
         sol[c] = rhs / coeff;
+    }
+
+    // Never accept a solution without verifying every row exactly. Overflow is
+    // treated conservatively as failure.
+    for row in &aug {
+        let mut residual: i128 = 0;
+        for j in 0..d {
+            let prod = row[j].checked_mul(sol[j])?;
+            residual = residual.checked_add(prod)?;
+        }
+        if residual != row[d] {
+            return None;
+        }
     }
 
     let mut res = Vec::with_capacity(d);

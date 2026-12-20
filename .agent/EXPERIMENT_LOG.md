@@ -213,3 +213,15 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   1 ignored (14.4 s), polyhedral 5/5, cdcl 6/6, fmt/clippy clean.
 - Limitation: loop-heavy originals that truncate can no longer certify; equivalence is
   under partial correctness.
+
+## E-027: Rank-aware exact Gaussian elimination
+
+- Profile: driving = 99.3% of SC time; stream_take = 82.6% of the aggregate;
+  solve_gaussian_integer called ~50k times (exact gdb counts).
+- Change: stop forward elimination at full column rank, hoist the pivot-row copy,
+  verify remaining rows by exact i128 residual (checked; nonzero/overflow => None).
+- Evidence: 23/23 benchmark objects byte-identical; stream_take driving median
+  1244.9 -> 1089.6 ms (-12.5%); general 3/3, polynomial 11/11, coupled 16/16,
+  closed form 7/7, wave1 8/8 (+1 ignored), wave2 7/7; fmt/clippy clean.
+- Next bottleneck: still driving; the follow-up lead is sharing one elimination across
+  the homogeneous and affine right-hand sides in subset search.
