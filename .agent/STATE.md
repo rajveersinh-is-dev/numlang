@@ -45,3 +45,13 @@ Trap-preserving Div/Mod in driving and DCE; modulus-aware recurrence solving
 (linear-mod only for modular loops, n-way results reduced, non-negative guards);
 preheader entry-value invariant; speculation-check memoization; strength-reduction
 count semantics; witness bookkeeping; formatting.
+
+## Full-suite inventory (2026-12-21)
+
+- Run: `cargo test --no-fail-fast -- --test-threads=2`, 3 build jobs, 2 test threads.
+- **124 test binaries completed: 731 passed, 1 failed, 0 unexpected failures elsewhere.**
+- The single failure was the `src/opt/zero_rem.rs` module doctest: indented mathematical
+  prose was treated as Rust and failed to compile. Fixed by marking it a `text` block;
+  `cargo test --doc` is clean afterwards.
+- Ignored tests are the documented long-running/pathology cases; none failed.
+- The previously intractable SMT binary now finishes in ~15 s with the CDCL core.

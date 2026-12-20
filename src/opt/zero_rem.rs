@@ -3,8 +3,10 @@
 //! A value is divisible by `2^k` exactly when its low `k` bits are zero,
 //! regardless of its sign.  Therefore
 //!
+//! ```text
 //!     (x % (2^k)) == 0    <=>    (x & ((2^k) - 1)) == 0
 //!     (x % (2^k)) != 0    <=>    (x & ((2^k) - 1)) != 0
+//! ```
 //!
 //! for both signed and unsigned integers.  Replacing the remainder with a
 //! bitmask avoids a hardware divide/magic-multiply sequence in the emitted
