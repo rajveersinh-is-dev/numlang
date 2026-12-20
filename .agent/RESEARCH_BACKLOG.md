@@ -96,3 +96,12 @@ REJECTED.
     accumulator's entry value varies across an enclosing loop. Candidate fixes: reject a plan unless the
     entry value is provably constant on every execution, or carry the entry value as a runtime Place and
     bound the arithmetic accordingly. Evidence: wave1_pass_soundness_tests test_cfa_guards_side_effects_and_multiple_unknowns.
+
+1a. **IN PROGRESS (plan) - validator may certify truncated/incomplete analyses.**
+    `PathExtractor::extract_paths` (validate.rs:1758) silently stops at `max_paths`/`max_depth`
+    (1777-1779); `TranslationValidator::verify` (2347-2348) cannot tell a complete from a
+    truncated enumeration and still returns `ValidationCertificate` (2426-2433).
+    `verify_program_equivalence` (2444-2451) skips original functions missing from the
+    residual. Planned fix: return an explicit `truncated` flag, make `verify` refuse to
+    certify when either side is truncated, and error (new `ValidationError` variant) on a
+    missing residual function. Also planned: check simulation in both directions.
