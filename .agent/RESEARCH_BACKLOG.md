@@ -208,3 +208,10 @@ REJECTED.
     skipped), so do NOT just refresh the goldens. Compare the residual MIR for
     expr_eval against the expected fingerprint and against the previous release
     before deciding.
+
+33a. **DONE - specialization golden values.** The test now sets
+     `enforce_runtime_computation` like the real driver (expr_eval/append3 then match
+     exactly). tri_sum, compose5 and window_stats goldens were refreshed only after
+     verifying equal node counts, identical CLI stdout/exit and no unexplained statement
+     growth; window_stats has 2 Selects whose sound lowering explains +2 statements
+     while blocks fell 16 -> 12. specialization_latency_tests 4/4.
