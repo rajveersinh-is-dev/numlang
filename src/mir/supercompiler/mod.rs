@@ -5,6 +5,7 @@
 //! and residualizes back into optimized SSA Control Flow Graphs.
 
 pub mod cache;
+pub mod cdcl;
 pub mod compact;
 pub mod distill;
 pub mod drive;

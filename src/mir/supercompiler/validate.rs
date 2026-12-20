@@ -845,9 +845,8 @@ impl SatSolver {
     }
 
     pub fn add_clause(&mut self, clause: Vec<Lit>) {
-        if clause.is_empty() {
-            return;
-        }
+        // An empty clause is unsatisfiable, so it must be recorded rather than
+        // silently dropped; both backends detect it during propagation.
         self.clauses.push(clause);
     }
 
@@ -983,12 +982,36 @@ impl SatSolver {
         Ok(())
     }
 
-    /// Solves the current clause set.
+    /// Solves the current clause set with the CDCL backend.
+    ///
+    /// This is the default decision procedure: two-watched-literal propagation,
+    /// first-UIP learning, VSIDS branching, phase saving, Luby restarts, and a
+    /// node budget bounded by [`SatSolver::search_budget`].
     ///
     /// `Unsat` and `Sat` are sound answers. `Unknown` means the search budget
     /// was exhausted before the solver could decide; callers MUST NOT treat
     /// `Unknown` as `Unsat` because doing so would fabricate proofs.
     pub fn solve(&mut self) -> SatSolveResult {
+        match super::cdcl::solve_with_stats(self.num_vars, &self.clauses, self.search_budget).0 {
+            super::cdcl::CdclResult::Sat(model) => {
+                let mut assignment = HashMap::with_capacity(self.num_vars);
+                for var in 1..=self.num_vars {
+                    assignment.insert(var, model.get(var).copied().unwrap_or(false));
+                }
+                SatSolveResult::Sat(assignment)
+            }
+            super::cdcl::CdclResult::Unsat => SatSolveResult::Unsat,
+            super::cdcl::CdclResult::Unknown => SatSolveResult::Unknown,
+        }
+    }
+
+    /// Solves the current clause set with the legacy chronological DPLL
+    /// backend.  Kept for differential testing against [`SatSolver::solve`].
+    ///
+    /// `Unsat` and `Sat` are sound answers. `Unknown` means the search budget
+    /// was exhausted before the solver could decide; callers MUST NOT treat
+    /// `Unknown` as `Unsat` because doing so would fabricate proofs.
+    pub fn solve_with_dpll(&mut self) -> SatSolveResult {
         if self.propagate().is_err() {
             return SatSolveResult::Unsat;
         }
