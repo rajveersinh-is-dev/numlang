@@ -148,3 +148,19 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Fix: modular loops use only modulus-carrying derivations from the history solver; n-way/coupled results are reduced by the loop's single constant modulus for accumulators that the loop reduces. Loops with a non-constant modulus skip sample-fitted solvers.
 - Evidence: coupled 16/16, runtime audit 7/7, modular form 5/5, general 3/3, closed form 7/7; wave-1 CFA 3 of the 4 previously failing cases now pass.
 - Remaining: `cfa_outer_s0` (nested loops) still diverges; separate issue.
+
+## E-019: Negative modular sequences (fixed)
+
+- Divergence: cfa_guard S=0 C=-7 M=100 N=64: base -48 (C-style remainder) vs SC 52 (Euclidean).
+- Cause: the linear-mod and n-way forms use Euclidean reduction, valid only while values are non-negative.
+- Fix: linear-mod rejects any negative sample; n-way reduction requires non-negative histories.
+- Evidence: all modular/recurrence suites pass; the cfa_guard case no longer diverges.
+
+## E-020: Modular plan entry-value invariant
+
+- The accumulator plan bakes its initial value in as a literal, but `acc_derive_envs` stops at the header and never sees the backedge, so a nested loop re-entered with a different accumulator could be miscompiled.
+- Fix: accept the plan only when the preheader's last definition of the accumulator is that literal.
+
+## E-021: Remaining array divergence (open)
+
+- cfa_array_side: base 110/227/48 vs SC 10/24/80 for N=1/3/11. Stores to a[idx] inside a driven loop are lost in the residual (reads return 0). Separate symbolic-heap/array issue, recorded in the backlog.
