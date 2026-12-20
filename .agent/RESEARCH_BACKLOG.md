@@ -144,3 +144,12 @@ REJECTED.
     Complementary: hodistill.rs:424-430 resets captures to empty after unfolding and
     should recompute them. Test plan: checker-level capture assertion, stub-param
     assertion, end-to-end compose/make_pipeline, defunctionalization payload tests.
+
+20a. **IN PROGRESS - wire --threads into the production Pass-2 path.**
+     Design complete. Step 1 DONE: `parallel_map_ordered` in parallel.rs with 4 unit
+     tests (order, worker cap, inline single worker, panic propagation), pushed.
+     Step 2 NEXT: extract the Pass-2 match arms into
+     `supercompile_one_function_pass2` + `accumulate_pass2_stats` (pure refactor,
+     gate: existing suites unchanged), then add `resolve_worker_count`,
+     `run_pass2_parallel` and `supercompile_mir_program_with_cache_and_threads`,
+     then plumb the CLI flag. Equivalence tests are specified in the design.
