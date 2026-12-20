@@ -18,9 +18,7 @@
 //! still executed by the compiled program.
 
 use crate::ast::BinaryOp;
-use crate::typecheck::typed_ast::{
-    TypedBlock, TypedExpr, TypedLiteral, TypedProgram, TypedStmt,
-};
+use crate::typecheck::typed_ast::{TypedBlock, TypedExpr, TypedLiteral, TypedProgram, TypedStmt};
 
 /// Rewrite all matching zero-tests in the program; returns the number of
 /// expressions that were simplified.
@@ -61,7 +59,9 @@ fn rewrite_block(block: &mut TypedBlock) -> usize {
                     changes += rewrite_block(else_block);
                 }
             }
-            TypedStmt::While { condition, body, .. } => {
+            TypedStmt::While {
+                condition, body, ..
+            } => {
                 changes += rewrite_expr(condition);
                 changes += rewrite_block(body);
             }
@@ -81,10 +81,7 @@ fn rewrite_expr(expr: &mut TypedExpr) -> usize {
 
     let (op, left, right) = match expr {
         TypedExpr::Binary {
-            op,
-            left,
-            right,
-            ..
+            op, left, right, ..
         } => (*op, left, right),
         _ => return changes,
     };
@@ -150,7 +147,9 @@ fn rewrite_children(expr: &mut TypedExpr) -> usize {
             changes += rewrite_expr(target);
             changes += rewrite_expr(index);
         }
-        TypedExpr::Match { scrutinee, arms, .. } => {
+        TypedExpr::Match {
+            scrutinee, arms, ..
+        } => {
             changes += rewrite_expr(scrutinee);
             for arm in arms {
                 changes += rewrite_expr(&mut arm.body);

@@ -1,10 +1,10 @@
 use numlang::mir::lower::lower_program;
+use numlang::mir::supercompiler::distill::calculate_function_cost;
 use numlang::mir::supercompiler::drive::SupercompilerStats;
 use numlang::mir::supercompiler::mrsc::{
-    MinCodeSizeObjective, MrscCostModel, MrscCostVector, MrscFallbackReason,
-    MrscObjective, MrscProfitabilityContract, MultiResultEngine,
+    MinCodeSizeObjective, MrscCostModel, MrscCostVector, MrscFallbackReason, MrscObjective,
+    MrscProfitabilityContract, MultiResultEngine,
 };
-use numlang::mir::supercompiler::distill::calculate_function_cost;
 use numlang::mir::supercompiler::supercompile_mir_function_with_stats;
 use numlang::mir::supercompiler::{supercompile_mir_program_with_mode, SupercompileMode};
 use numlang::parser::parse;
@@ -199,10 +199,7 @@ fn test_hard_fallback_decision_is_deterministic() {
         MrscProfitabilityContract::default(),
     );
     assert!(!tiny_gain.accepted);
-    assert_eq!(
-        tiny_gain.reason,
-        MrscFallbackReason::ImprovementBelowMargin
-    );
+    assert_eq!(tiny_gain.reason, MrscFallbackReason::ImprovementBelowMargin);
 
     let repeated = model.decide(&cheap, Some(&expensive), MrscProfitabilityContract::STRICT);
     assert_eq!(regressed.reason, repeated.reason);
@@ -322,7 +319,6 @@ fn test_metamorphic_gate_renaming_field_permutation_loop_bounds() {
     }
 }
 
-
 #[test]
 fn test_fused_residual_is_cheaper_under_five_dimensional_cost_model() {
     let source = r#"
@@ -386,7 +382,11 @@ fn test_fused_residual_is_cheaper_under_five_dimensional_cost_model() {
     );
 
     let base_vector = model.evaluate_function(
-        baseline.functions.iter().find(|f| f.name == "append").unwrap(),
+        baseline
+            .functions
+            .iter()
+            .find(|f| f.name == "append")
+            .unwrap(),
         &SupercompilerStats::default(),
     );
     let fused_vector = model.evaluate_function(fused, &SupercompilerStats::default());

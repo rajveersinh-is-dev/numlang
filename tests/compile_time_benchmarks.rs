@@ -57,9 +57,18 @@ const BENCHMARKS: &[(&str, &str)] = &[
     ("sum_map", "bench/showdown/numlang/sum_map.nl"),
     ("stream_take", "bench/showdown/numlang/stream_take.nl"),
     ("expr_eval", "bench/showdown/extended/numlang/expr_eval.nl"),
-    ("window_stats", "bench/showdown/extended/numlang/window_stats.nl"),
-    ("record_pipeline", "bench/showdown/extended/numlang/record_pipeline.nl"),
-    ("nested_stencil", "bench/showdown/extended/numlang/nested_stencil.nl"),
+    (
+        "window_stats",
+        "bench/showdown/extended/numlang/window_stats.nl",
+    ),
+    (
+        "record_pipeline",
+        "bench/showdown/extended/numlang/record_pipeline.nl",
+    ),
+    (
+        "nested_stencil",
+        "bench/showdown/extended/numlang/nested_stencil.nl",
+    ),
 ];
 
 const SYSTEM_SC: &str = "NumLang-SC-specialize";
@@ -89,7 +98,11 @@ impl Row {
         }
     }
 
-    fn measured(benchmark_id: &'static str, system: &'static str, measurement: Measurement) -> Self {
+    fn measured(
+        benchmark_id: &'static str,
+        system: &'static str,
+        measurement: Measurement,
+    ) -> Self {
         Self {
             benchmark_id,
             system,
@@ -254,8 +267,12 @@ fn test_compile_time_benchmarks() {
         let sc_measurement = measure(sc_inputs, |mut input| sc_pass(&mut input), warmup, rounds);
         rows.push(Row::measured(benchmark_id, SYSTEM_SC, sc_measurement));
 
-        let base_measurement =
-            measure(base_inputs, |mut input| base_pass(&mut input), warmup, rounds);
+        let base_measurement = measure(
+            base_inputs,
+            |mut input| base_pass(&mut input),
+            warmup,
+            rounds,
+        );
         rows.push(Row::measured(benchmark_id, SYSTEM_BASE, base_measurement));
 
         println!(

@@ -102,11 +102,15 @@ impl CraneliftCompiler {
                         }
                     }
                     crate::mir::lower::Rvalue::Phi(incoming) => {
-                        if incoming.iter().any(|(_, p)| place_uses_local(p, dest_local)) {
+                        if incoming
+                            .iter()
+                            .any(|(_, p)| place_uses_local(p, dest_local))
+                        {
                             return false;
                         }
                     }
-                    crate::mir::lower::Rvalue::FnPtr(_) | crate::mir::lower::Rvalue::Constant(_) => {}
+                    crate::mir::lower::Rvalue::FnPtr(_)
+                    | crate::mir::lower::Rvalue::Constant(_) => {}
                     crate::mir::lower::Rvalue::Thunk { .. } => {
                         // conservative: thunks are not expected, but don't allow escape
                     }
@@ -700,7 +704,11 @@ impl CraneliftCompiler {
                                     if is_signed {
                                         builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, lv, rv)
                                     } else {
-                                        builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, lv, rv)
+                                        builder.ins().icmp(
+                                            IntCC::UnsignedGreaterThanOrEqual,
+                                            lv,
+                                            rv,
+                                        )
                                     }
                                 }
                                 BinaryOp::BitAnd => builder.ins().band(lv, rv),
@@ -1216,7 +1224,9 @@ impl CraneliftCompiler {
                                         let print_i64_func = self
                                             .module
                                             .declare_func_in_func(self.print_i64_id, builder.func);
-                                        let nl_flag = builder.ins().iconst(types::I32, if is_nl { 1 } else { 0 });
+                                        let nl_flag = builder
+                                            .ins()
+                                            .iconst(types::I32, if is_nl { 1 } else { 0 });
                                         builder.ins().call(print_i64_func, &[val_i64, nl_flag]);
                                         nl_emitted = true;
                                     }
@@ -1472,21 +1482,20 @@ impl CraneliftCompiler {
                             }
                             _ => inner_ty.size_bytes().max(8) as u32,
                         };
-                        let slot_addr = if self.is_alloc_local_to_function(func, &place.local, size) {
-                            let stack_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                                StackSlotKind::ExplicitSlot,
-                                size,
-                                8,
-                            ));
-                            builder.ins().stack_addr(types::I64, stack_slot, 0)
-                        } else {
-                            let size_val = builder.ins().iconst(types::I64, size as i64);
-                            let malloc_func = self
-                                .module
-                                .declare_func_in_func(self.malloc_id, builder.func);
-                            let call_inst = builder.ins().call(malloc_func, &[size_val]);
-                            builder.inst_results(call_inst)[0]
-                        };
+                        let slot_addr =
+                            if self.is_alloc_local_to_function(func, &place.local, size) {
+                                let stack_slot = builder.create_sized_stack_slot(
+                                    StackSlotData::new(StackSlotKind::ExplicitSlot, size, 8),
+                                );
+                                builder.ins().stack_addr(types::I64, stack_slot, 0)
+                            } else {
+                                let size_val = builder.ins().iconst(types::I64, size as i64);
+                                let malloc_func = self
+                                    .module
+                                    .declare_func_in_func(self.malloc_id, builder.func);
+                                let call_inst = builder.ins().call(malloc_func, &[size_val]);
+                                builder.inst_results(call_inst)[0]
+                            };
                         let inner_val = get_place_value(
                             &mut builder,
                             &var_map,

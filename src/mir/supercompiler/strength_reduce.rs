@@ -133,7 +133,10 @@ impl ConstVal {
     }
 }
 
-fn resolve_place_const<'a>(place: &Place, env: &'a HashMap<String, ConstVal>) -> Option<&'a ConstVal> {
+fn resolve_place_const<'a>(
+    place: &Place,
+    env: &'a HashMap<String, ConstVal>,
+) -> Option<&'a ConstVal> {
     let mut cur = env.get(&place.local)?;
     for proj in &place.projections {
         match proj {
@@ -232,7 +235,9 @@ fn eval_rvalue_const(rval: &Rvalue, env: &HashMap<String, ConstVal>) -> Option<C
         Rvalue::UnaryOp(op, p) => {
             let v = resolve_place_const(p, env)?;
             match (op, v) {
-                (UnaryOp::Neg, ConstVal::Int(a, ty)) => Some(ConstVal::Int(a.wrapping_neg(), ty.clone())),
+                (UnaryOp::Neg, ConstVal::Int(a, ty)) => {
+                    Some(ConstVal::Int(a.wrapping_neg(), ty.clone()))
+                }
                 (UnaryOp::Not, ConstVal::Bool(b)) => Some(ConstVal::Bool(!*b)),
                 // UnaryOp::BitNot does not exist in NumLang AST; skip.
                 _ => None,
@@ -253,7 +258,9 @@ fn collect_global_single_assign_consts(func: &MirFunction) -> HashMap<String, Co
                 rvals.insert(dest.local.clone(), rval.clone());
             } else {
                 // projected store mutates the root - not single-assignment const
-                assign_counts.entry(dest.local.clone()).and_modify(|c| *c += 10);
+                assign_counts
+                    .entry(dest.local.clone())
+                    .and_modify(|c| *c += 10);
             }
         }
     }
@@ -279,7 +286,10 @@ fn collect_global_single_assign_consts(func: &MirFunction) -> HashMap<String, Co
     env
 }
 
-fn const_propagate_block(block: &mut MirBasicBlock, global_env: &HashMap<String, ConstVal>) -> usize {
+fn const_propagate_block(
+    block: &mut MirBasicBlock,
+    global_env: &HashMap<String, ConstVal>,
+) -> usize {
     let mut env: HashMap<String, ConstVal> = global_env.clone();
     let mut folded = 0usize;
     let mut new_stmts = Vec::with_capacity(block.statements.len());
@@ -356,7 +366,9 @@ fn apply_store_to_env(dest: &Place, val: &ConstVal, env: &mut HashMap<String, Co
         env.insert(dest.local.clone(), val.clone());
         return;
     }
-    let Some(root) = env.get(&dest.local).cloned() else { return };
+    let Some(root) = env.get(&dest.local).cloned() else {
+        return;
+    };
     let Some(updated) = set_const_at_projections(&root, &dest.projections, 0, val, env) else {
         env.remove(&dest.local);
         return;
@@ -384,7 +396,9 @@ fn set_const_at_projections(
             if idx_val < 0 {
                 return None;
             }
-            let ConstVal::Array(items) = cur else { return None };
+            let ConstVal::Array(items) = cur else {
+                return None;
+            };
             let mut new_items = items.clone();
             let i = idx_val as usize;
             if i >= new_items.len() {
@@ -394,10 +408,13 @@ fn set_const_at_projections(
             Some(ConstVal::Array(new_items))
         }
         Projection::Field(name) => {
-            let ConstVal::Struct(sname, fields) = cur else { return None };
+            let ConstVal::Struct(sname, fields) = cur else {
+                return None;
+            };
             let mut new_fields = fields.clone();
             let idx = new_fields.iter().position(|(n, _)| n == name)?;
-            let updated = set_const_at_projections(&new_fields[idx].1, projections, pos + 1, val, env)?;
+            let updated =
+                set_const_at_projections(&new_fields[idx].1, projections, pos + 1, val, env)?;
             new_fields[idx].1 = updated;
             Some(ConstVal::Struct(sname.clone(), new_fields))
         }
@@ -473,10 +490,7 @@ fn alloc_temp(
 fn rvalue_has_side_effects(rval: &Rvalue) -> bool {
     matches!(
         rval,
-        Rvalue::Call(_, _)
-            | Rvalue::Load(_)
-            | Rvalue::Alloc(_)
-            | Rvalue::Thunk { .. }
+        Rvalue::Call(_, _) | Rvalue::Load(_) | Rvalue::Alloc(_) | Rvalue::Thunk { .. }
     )
 }
 
@@ -499,15 +513,45 @@ fn count_local_reads(func: &MirFunction) -> HashMap<String, usize> {
         for stmt in &block.statements {
             let Statement::Assign(_dest, rval) = stmt;
             match rval {
-                Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Discriminant(p)
-                | Rvalue::Alloc(p) | Rvalue::Load(p) => bump(p),
-                Rvalue::BinaryOp(_, l, r) => { bump(l); bump(r); }
-                Rvalue::Select(c, t, e) => { bump(c); bump(t); bump(e); }
-                Rvalue::Call(_, args) | Rvalue::Array(args) => { for a in args { bump(a); } }
-                Rvalue::Struct(_, fields) => { for (_, p) in fields { bump(p); } }
-                Rvalue::EnumVariant { fields, .. } => { for p in fields { bump(p); } }
-                Rvalue::Phi(incoming) => { for (_, p) in incoming { bump(p); } }
-                Rvalue::ClosureAlloc { captured, .. } => { for p in captured { bump(p); } }
+                Rvalue::Use(p)
+                | Rvalue::UnaryOp(_, p)
+                | Rvalue::Discriminant(p)
+                | Rvalue::Alloc(p)
+                | Rvalue::Load(p) => bump(p),
+                Rvalue::BinaryOp(_, l, r) => {
+                    bump(l);
+                    bump(r);
+                }
+                Rvalue::Select(c, t, e) => {
+                    bump(c);
+                    bump(t);
+                    bump(e);
+                }
+                Rvalue::Call(_, args) | Rvalue::Array(args) => {
+                    for a in args {
+                        bump(a);
+                    }
+                }
+                Rvalue::Struct(_, fields) => {
+                    for (_, p) in fields {
+                        bump(p);
+                    }
+                }
+                Rvalue::EnumVariant { fields, .. } => {
+                    for p in fields {
+                        bump(p);
+                    }
+                }
+                Rvalue::Phi(incoming) => {
+                    for (_, p) in incoming {
+                        bump(p);
+                    }
+                }
+                Rvalue::ClosureAlloc { captured, .. } => {
+                    for p in captured {
+                        bump(p);
+                    }
+                }
                 Rvalue::Thunk { .. } | Rvalue::Constant(_) | Rvalue::FnPtr(_) => {}
             }
             // reads in dest projections
@@ -525,7 +569,9 @@ fn count_local_reads(func: &MirFunction) -> HashMap<String, usize> {
             crate::mir::Terminator::Return { value: Some(v) } => bump(v),
             crate::mir::Terminator::IndirectCall { callee, args, .. } => {
                 bump(callee);
-                for a in args { bump(a); }
+                for a in args {
+                    bump(a);
+                }
             }
             _ => {}
         }
@@ -598,10 +644,14 @@ fn select_operand(
                 ty: ty.clone(),
                 mutable: true,
             });
-            let place = Place { local: name, projections: vec![] };
-            func.blocks[block_idx]
-                .statements
-                .push(Statement::Assign(place.clone(), Rvalue::Constant(lit.clone())));
+            let place = Place {
+                local: name,
+                projections: vec![],
+            };
+            func.blocks[block_idx].statements.push(Statement::Assign(
+                place.clone(),
+                Rvalue::Constant(lit.clone()),
+            ));
             Some(place)
         }
         _ => None,
@@ -618,30 +668,54 @@ fn fold_simple_diamonds_to_select(func: &mut MirFunction) -> usize {
     let mut block_idx = 0usize;
     while block_idx < func.blocks.len() {
         let (condition, then_target, else_target) = match &func.blocks[block_idx].terminator {
-            crate::mir::Terminator::BranchIf { condition, then_target, else_target } => {
-                (condition.clone(), then_target.clone(), else_target.clone())
+            crate::mir::Terminator::BranchIf {
+                condition,
+                then_target,
+                else_target,
+            } => (condition.clone(), then_target.clone(), else_target.clone()),
+            _ => {
+                block_idx += 1;
+                continue;
             }
-            _ => { block_idx += 1; continue; }
         };
         let then_idx = func.blocks.iter().position(|b| b.id == then_target);
         let else_idx = func.blocks.iter().position(|b| b.id == else_target);
-        let (Some(ti), Some(ei)) = (then_idx, else_idx) else { block_idx += 1; continue; };
-        if ti == ei || ti == block_idx || ei == block_idx { block_idx += 1; continue; }
-        if func.blocks[ti].statements.len() != 1 || func.blocks[ei].statements.len() != 1 {
-            block_idx += 1; continue;
+        let (Some(ti), Some(ei)) = (then_idx, else_idx) else {
+            block_idx += 1;
+            continue;
+        };
+        if ti == ei || ti == block_idx || ei == block_idx {
+            block_idx += 1;
+            continue;
         }
-        if count_predecessors(func, then_target) != 1 || count_predecessors(func, else_target) != 1 {
-            block_idx += 1; continue;
+        if func.blocks[ti].statements.len() != 1 || func.blocks[ei].statements.len() != 1 {
+            block_idx += 1;
+            continue;
+        }
+        if count_predecessors(func, then_target) != 1 || count_predecessors(func, else_target) != 1
+        {
+            block_idx += 1;
+            continue;
         }
         let common = match (&func.blocks[ti].terminator, &func.blocks[ei].terminator) {
-            (crate::mir::Terminator::Branch { target: a }, crate::mir::Terminator::Branch { target: b }) if a == b => a.clone(),
-            _ => { block_idx += 1; continue; }
+            (
+                crate::mir::Terminator::Branch { target: a },
+                crate::mir::Terminator::Branch { target: b },
+            ) if a == b => a.clone(),
+            _ => {
+                block_idx += 1;
+                continue;
+            }
         };
         let tstmt = func.blocks[ti].statements[0].clone();
         let estmt = func.blocks[ei].statements[0].clone();
         let (Statement::Assign(tdest, trval), Statement::Assign(edest, erval)) = (&tstmt, &estmt);
-        if tdest.local != edest.local || !tdest.projections.is_empty() || !edest.projections.is_empty() {
-            block_idx += 1; continue;
+        if tdest.local != edest.local
+            || !tdest.projections.is_empty()
+            || !edest.projections.is_empty()
+        {
+            block_idx += 1;
+            continue;
         }
         let dest_ty = func
             .locals
@@ -650,10 +724,12 @@ fn fold_simple_diamonds_to_select(func: &mut MirFunction) -> usize {
             .map(|l| l.ty.clone())
             .unwrap_or(Type::I64);
         let Some(tplace) = select_operand(func, block_idx, trval, &dest_ty, &mut counter) else {
-            block_idx += 1; continue;
+            block_idx += 1;
+            continue;
         };
         let Some(eplace) = select_operand(func, block_idx, erval, &dest_ty, &mut counter) else {
-            block_idx += 1; continue;
+            block_idx += 1;
+            continue;
         };
         func.blocks[block_idx].statements.push(Statement::Assign(
             tdest.clone(),
@@ -1077,15 +1153,45 @@ fn rvalue_local_reads(rv: &Rvalue, out: &mut HashSet<String>) {
         }
     };
     match rv {
-        Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Discriminant(p)
-        | Rvalue::Alloc(p) | Rvalue::Load(p) => bump(p),
-        Rvalue::BinaryOp(_, l, r) => { bump(l); bump(r); }
-        Rvalue::Select(c, t, e) => { bump(c); bump(t); bump(e); }
-        Rvalue::Call(_, args) | Rvalue::Array(args) => { for a in args { bump(a); } }
-        Rvalue::Struct(_, fields) => { for (_, p) in fields { bump(p); } }
-        Rvalue::EnumVariant { fields, .. } => { for p in fields { bump(p); } }
-        Rvalue::Phi(incoming) => { for (_, p) in incoming { bump(p); } }
-        Rvalue::ClosureAlloc { captured, .. } => { for p in captured { bump(p); } }
+        Rvalue::Use(p)
+        | Rvalue::UnaryOp(_, p)
+        | Rvalue::Discriminant(p)
+        | Rvalue::Alloc(p)
+        | Rvalue::Load(p) => bump(p),
+        Rvalue::BinaryOp(_, l, r) => {
+            bump(l);
+            bump(r);
+        }
+        Rvalue::Select(c, t, e) => {
+            bump(c);
+            bump(t);
+            bump(e);
+        }
+        Rvalue::Call(_, args) | Rvalue::Array(args) => {
+            for a in args {
+                bump(a);
+            }
+        }
+        Rvalue::Struct(_, fields) => {
+            for (_, p) in fields {
+                bump(p);
+            }
+        }
+        Rvalue::EnumVariant { fields, .. } => {
+            for p in fields {
+                bump(p);
+            }
+        }
+        Rvalue::Phi(incoming) => {
+            for (_, p) in incoming {
+                bump(p);
+            }
+        }
+        Rvalue::ClosureAlloc { captured, .. } => {
+            for p in captured {
+                bump(p);
+            }
+        }
         Rvalue::Thunk { .. } | Rvalue::Constant(_) | Rvalue::FnPtr(_) => {}
     }
 }
@@ -1093,17 +1199,31 @@ fn rvalue_local_reads(rv: &Rvalue, out: &mut HashSet<String>) {
 fn terminator_local_reads(term: &crate::mir::Terminator, out: &mut HashSet<String>) {
     use crate::mir::Terminator;
     match term {
-        Terminator::BranchIf { condition, .. } => { out.insert(condition.local.clone()); }
-        Terminator::Switch { value, .. } => { out.insert(value.local.clone()); }
-        Terminator::Return { value: Some(v) } => { out.insert(v.local.clone()); }
+        Terminator::BranchIf { condition, .. } => {
+            out.insert(condition.local.clone());
+        }
+        Terminator::Switch { value, .. } => {
+            out.insert(value.local.clone());
+        }
+        Terminator::Return { value: Some(v) } => {
+            out.insert(v.local.clone());
+        }
         Terminator::IndirectCall { callee, args, .. } => {
             out.insert(callee.local.clone());
-            for a in args { out.insert(a.local.clone()); }
+            for a in args {
+                out.insert(a.local.clone());
+            }
         }
-        Terminator::Force { thunk, .. } => { out.insert(thunk.clone()); }
-        Terminator::TypeGuard { local, .. } => { out.insert(local.local.clone()); }
-        Terminator::Branch { .. } | Terminator::Return { value: None }
-        | Terminator::Unreachable | Terminator::Fork { .. } => {}
+        Terminator::Force { thunk, .. } => {
+            out.insert(thunk.clone());
+        }
+        Terminator::TypeGuard { local, .. } => {
+            out.insert(local.local.clone());
+        }
+        Terminator::Branch { .. }
+        | Terminator::Return { value: None }
+        | Terminator::Unreachable
+        | Terminator::Fork { .. } => {}
     }
 }
 
@@ -1140,7 +1260,9 @@ fn tarjan_scc(succ: &[Vec<usize>]) -> Vec<Vec<usize>> {
             while let Some(w) = stack.pop() {
                 on_stack[w] = false;
                 comp.push(w);
-                if w == v { break; }
+                if w == v {
+                    break;
+                }
             }
             out.push(comp);
         }
@@ -1154,7 +1276,16 @@ fn tarjan_scc(succ: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
     for v in 0..n {
         if indices[v].is_none() {
-            visit(v, succ, &mut index, &mut indices, &mut low, &mut stack, &mut on_stack, &mut out);
+            visit(
+                v,
+                succ,
+                &mut index,
+                &mut indices,
+                &mut low,
+                &mut stack,
+                &mut on_stack,
+                &mut out,
+            );
         }
     }
     out
@@ -1167,26 +1298,42 @@ fn redirect_edges_into(
     new_target: crate::mir::BasicBlockId,
 ) {
     use crate::mir::Terminator;
-    let member_ids: Vec<crate::mir::BasicBlockId> = members
-        .iter()
-        .map(|&i| blocks[i].id.clone())
-        .collect();
+    let member_ids: Vec<crate::mir::BasicBlockId> =
+        members.iter().map(|&i| blocks[i].id.clone()).collect();
     let enters = |t: &crate::mir::BasicBlockId| member_ids.contains(t);
     for (i, block) in blocks.iter_mut().enumerate() {
-        if members.contains(&i) { continue; }
+        if members.contains(&i) {
+            continue;
+        }
         match &mut block.terminator {
             Terminator::Branch { target } => {
-                if enters(target) { *target = new_target.clone(); }
-            }
-            Terminator::BranchIf { then_target, else_target, .. } => {
-                if enters(then_target) { *then_target = new_target.clone(); }
-                if enters(else_target) { *else_target = new_target.clone(); }
-            }
-            Terminator::Switch { targets, default, .. } => {
-                for (_, t) in targets.iter_mut() {
-                    if enters(t) { *t = new_target.clone(); }
+                if enters(target) {
+                    *target = new_target.clone();
                 }
-                if enters(default) { *default = new_target.clone(); }
+            }
+            Terminator::BranchIf {
+                then_target,
+                else_target,
+                ..
+            } => {
+                if enters(then_target) {
+                    *then_target = new_target.clone();
+                }
+                if enters(else_target) {
+                    *else_target = new_target.clone();
+                }
+            }
+            Terminator::Switch {
+                targets, default, ..
+            } => {
+                for (_, t) in targets.iter_mut() {
+                    if enters(t) {
+                        *t = new_target.clone();
+                    }
+                }
+                if enters(default) {
+                    *default = new_target.clone();
+                }
             }
             _ => {}
         }
@@ -1218,25 +1365,37 @@ pub fn eliminate_dead_loops_mir_function(func: &mut MirFunction) -> usize {
         let mut removed_this_round = 0usize;
         for comp in tarjan_scc(&succ) {
             let is_cycle = comp.len() > 1 || (comp.len() == 1 && succ[comp[0]].contains(&comp[0]));
-            if !is_cycle { continue; }
+            if !is_cycle {
+                continue;
+            }
             let members: HashSet<usize> = comp.iter().copied().collect();
 
             // Single entry predecessor and single exit target.
             let mut entry_preds: HashSet<usize> = HashSet::new();
             let mut exit_targets: HashSet<usize> = HashSet::new();
             for (u, succ_u) in succ.iter().enumerate() {
-                if members.contains(&u) { continue; }
+                if members.contains(&u) {
+                    continue;
+                }
                 for &v in succ_u {
-                    if members.contains(&v) { entry_preds.insert(u); }
+                    if members.contains(&v) {
+                        entry_preds.insert(u);
+                    }
                 }
             }
             for &v in &comp {
                 for &t in &succ[v] {
-                    if !members.contains(&t) { exit_targets.insert(t); }
+                    if !members.contains(&t) {
+                        exit_targets.insert(t);
+                    }
                 }
             }
-            if entry_preds.len() != 1 || exit_targets.len() != 1 { continue; }
-            let Some(&exit_idx) = exit_targets.iter().next() else { continue; };
+            if entry_preds.len() != 1 || exit_targets.len() != 1 {
+                continue;
+            }
+            let Some(&exit_idx) = exit_targets.iter().next() else {
+                continue;
+            };
             let exit_id = func.blocks[exit_idx].id.clone();
 
             // No side effects and no projected stores inside the cycle.
@@ -1249,7 +1408,10 @@ pub fn eliminate_dead_loops_mir_function(func: &mut MirFunction) -> usize {
                     crate::mir::Terminator::IndirectCall { .. }
                         | crate::mir::Terminator::Force { .. }
                         | crate::mir::Terminator::Fork { .. }
-                ) { safe = false; break; }
+                ) {
+                    safe = false;
+                    break;
+                }
                 for Statement::Assign(dest, rv) in &block.statements {
                     if rvalue_has_side_effects(rv) || !dest.projections.is_empty() {
                         safe = false;
@@ -1257,28 +1419,41 @@ pub fn eliminate_dead_loops_mir_function(func: &mut MirFunction) -> usize {
                     }
                     defs.insert(dest.local.clone());
                 }
-                if !safe { break; }
+                if !safe {
+                    break;
+                }
             }
-            if !safe { continue; }
+            if !safe {
+                continue;
+            }
 
             // Definitions must not escape the cycle.  Phi predecessors in
             // outside blocks that mention a removed block are also disallowed.
             let mut reads_outside: HashSet<String> = HashSet::new();
             for (i, block) in func.blocks.iter().enumerate() {
-                if members.contains(&i) { continue; }
+                if members.contains(&i) {
+                    continue;
+                }
                 for Statement::Assign(_, rv) in &block.statements {
                     if let Rvalue::Phi(incoming) = rv {
-                        if incoming.iter().any(|(bid, _)| comp.iter().any(|&m| func.blocks[m].id == *bid)) {
+                        if incoming
+                            .iter()
+                            .any(|(bid, _)| comp.iter().any(|&m| func.blocks[m].id == *bid))
+                        {
                             safe = false;
                             break;
                         }
                     }
                     rvalue_local_reads(rv, &mut reads_outside);
                 }
-                if !safe { break; }
+                if !safe {
+                    break;
+                }
                 terminator_local_reads(&block.terminator, &mut reads_outside);
             }
-            if !safe || defs.iter().any(|d| reads_outside.contains(d)) { continue; }
+            if !safe || defs.iter().any(|d| reads_outside.contains(d)) {
+                continue;
+            }
 
             // Safe: bypass the cycle and drop its blocks.
             redirect_edges_into(&mut func.blocks, &members, exit_id);
@@ -1289,7 +1464,9 @@ pub fn eliminate_dead_loops_mir_function(func: &mut MirFunction) -> usize {
             removed_this_round += comp.len();
         }
         total += removed_this_round;
-        if removed_this_round == 0 { break; }
+        if removed_this_round == 0 {
+            break;
+        }
     }
     if total > 0 {
         // The bypass can leave dead assignments to the cycle's former locals.
@@ -1326,10 +1503,17 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
         let mut changed = false;
         for block in &func.blocks {
             for Statement::Assign(dest, rv) in &block.statements {
-                if dest.projections.is_empty() && !single.contains(&dest.local) { continue; }
+                if dest.projections.is_empty() && !single.contains(&dest.local) {
+                    continue;
+                }
                 match rv {
                     Rvalue::BinaryOp(BinaryOp::Mod, l, r) => {
-                        if let Some((m, _)) = r.projections.is_empty().then(|| consts.get(&r.local)).flatten() {
+                        if let Some((m, _)) = r
+                            .projections
+                            .is_empty()
+                            .then(|| consts.get(&r.local))
+                            .flatten()
+                        {
                             if *m > 0 && !mod_divisor.contains_key(&dest.local) {
                                 mod_divisor.insert(dest.local.clone(), *m);
                                 changed = true;
@@ -1337,7 +1521,9 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
                         }
                         let _ = l;
                     }
-                    Rvalue::Use(p) if p.projections.is_empty() && !copy_of.contains_key(&dest.local) => {
+                    Rvalue::Use(p)
+                        if p.projections.is_empty() && !copy_of.contains_key(&dest.local) =>
+                    {
                         copy_of.insert(dest.local.clone(), p.local.clone());
                         changed = true;
                     }
@@ -1345,7 +1531,9 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
                 }
             }
         }
-        if !changed { break; }
+        if !changed {
+            break;
+        }
     }
 
     fn resolve_mod_divisor(
@@ -1356,9 +1544,13 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
         let mut cur = local;
         let mut seen = HashSet::new();
         loop {
-            if let Some(&m) = mod_divisor.get(cur) { return Some(m); }
+            if let Some(&m) = mod_divisor.get(cur) {
+                return Some(m);
+            }
             let next = copy_of.get(cur)?;
-            if !seen.insert(cur.to_string()) { return None; }
+            if !seen.insert(cur.to_string()) {
+                return None;
+            }
             cur = next;
         }
     }
@@ -1374,31 +1566,40 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
         let mut block_consts = consts.clone();
         for Statement::Assign(dest, rv) in &mut block.statements {
             let const_int = |p: &Place| -> Option<i64> {
-                if p.projections.is_empty() { block_consts.get(&p.local).map(|(v, _)| *v) } else { None }
+                if p.projections.is_empty() {
+                    block_consts.get(&p.local).map(|(v, _)| *v)
+                } else {
+                    None
+                }
             };
             match rv {
                 Rvalue::BinaryOp(BinaryOp::Add, l, r) => {
                     if const_int(r) == Some(0) {
-                        *rv = Rvalue::Use(l.clone()); folded += 1;
+                        *rv = Rvalue::Use(l.clone());
+                        folded += 1;
                     } else if const_int(l) == Some(0) {
-                        *rv = Rvalue::Use(r.clone()); folded += 1;
+                        *rv = Rvalue::Use(r.clone());
+                        folded += 1;
                     }
                 }
                 Rvalue::BinaryOp(BinaryOp::Sub, _l, r) => {
                     if const_int(r) == Some(0) {
-                        *rv = Rvalue::Use(_l.clone()); folded += 1;
+                        *rv = Rvalue::Use(_l.clone());
+                        folded += 1;
                     }
                 }
                 Rvalue::BinaryOp(BinaryOp::Mod, l, r) => {
                     if let Some(m) = const_int(r) {
                         if m == 1 {
                             let ty = dest_types.get(&dest.local).cloned().unwrap_or(Type::I64);
-                            *rv = Rvalue::Constant(TypedLiteral::Int(0, ty)); folded += 1;
+                            *rv = Rvalue::Constant(TypedLiteral::Int(0, ty));
+                            folded += 1;
                         } else if m > 0
                             && l.projections.is_empty()
                             && resolve_mod_divisor(&l.local, &mod_divisor, &copy_of) == Some(m)
                         {
-                            *rv = Rvalue::Use(l.clone()); folded += 1;
+                            *rv = Rvalue::Use(l.clone());
+                            folded += 1;
                         }
                     }
                 }
@@ -1421,7 +1622,9 @@ pub fn algebraic_identity_peephole_mir_function(func: &mut MirFunction) -> usize
             }
         }
     }
-    if folded > 0 { dce_mir_function(func); }
+    if folded > 0 {
+        dce_mir_function(func);
+    }
     folded
 }
 
@@ -1442,20 +1645,23 @@ pub fn simplify_degenerate_branches_mir_function(func: &mut MirFunction) -> usiz
         let mut changed = 0usize;
         for bi in 0..func.blocks.len() {
             let (then_id, else_id) = match &func.blocks[bi].terminator {
-                crate::mir::Terminator::BranchIf { then_target, else_target, .. } => {
-                    (then_target.clone(), else_target.clone())
-                }
+                crate::mir::Terminator::BranchIf {
+                    then_target,
+                    else_target,
+                    ..
+                } => (then_target.clone(), else_target.clone()),
                 _ => continue,
             };
             if then_id == else_id {
-                func.blocks[bi].terminator =
-                    crate::mir::Terminator::Branch { target: then_id };
+                func.blocks[bi].terminator = crate::mir::Terminator::Branch { target: then_id };
                 changed += 1;
                 continue;
             }
             let then_idx = func.blocks.iter().position(|b| b.id == then_id);
             let else_idx = func.blocks.iter().position(|b| b.id == else_id);
-            let (Some(ti), Some(ei)) = (then_idx, else_idx) else { continue; };
+            let (Some(ti), Some(ei)) = (then_idx, else_idx) else {
+                continue;
+            };
 
             // Try bypassing either arm; the bypassed arm must be a pure
             // forwarding block whose definitions never escape it.
@@ -1465,7 +1671,9 @@ pub fn simplify_degenerate_branches_mir_function(func: &mut MirFunction) -> usiz
                     crate::mir::Terminator::Branch { target } => target.clone(),
                     _ => continue,
                 };
-                if jump_target != keep_id { continue; }
+                if jump_target != keep_id {
+                    continue;
+                }
                 let mut pure = true;
                 let mut defs: HashSet<String> = HashSet::new();
                 for Statement::Assign(dest, rv) in &bypass.statements {
@@ -1475,26 +1683,35 @@ pub fn simplify_degenerate_branches_mir_function(func: &mut MirFunction) -> usiz
                     }
                     defs.insert(dest.local.clone());
                 }
-                if !pure { continue; }
+                if !pure {
+                    continue;
+                }
                 let mut reads_outside: HashSet<String> = HashSet::new();
                 for (i, block) in func.blocks.iter().enumerate() {
-                    if i == bypass_idx { continue; }
+                    if i == bypass_idx {
+                        continue;
+                    }
                     for Statement::Assign(_, rv) in &block.statements {
                         rvalue_local_reads(rv, &mut reads_outside);
                     }
                     terminator_local_reads(&block.terminator, &mut reads_outside);
                 }
-                if defs.iter().any(|d| reads_outside.contains(d)) { continue; }
-                func.blocks[bi].terminator =
-                    crate::mir::Terminator::Branch { target: keep_id };
+                if defs.iter().any(|d| reads_outside.contains(d)) {
+                    continue;
+                }
+                func.blocks[bi].terminator = crate::mir::Terminator::Branch { target: keep_id };
                 changed += 1;
                 break;
             }
         }
-        if changed == 0 { break; }
+        if changed == 0 {
+            break;
+        }
         total += changed;
     }
-    if total > 0 { dce_mir_function(func); }
+    if total > 0 {
+        dce_mir_function(func);
+    }
     total
 }
 
@@ -1514,11 +1731,11 @@ pub fn eliminate_dead_pure_calls_mir_function(func: &mut MirFunction) -> usize {
             let before = block.statements.len();
             block.statements.retain(|stmt| {
                 let Statement::Assign(dest, rv) = stmt;
-                if !dest.projections.is_empty() { return true; }
+                if !dest.projections.is_empty() {
+                    return true;
+                }
                 if let Rvalue::Call(callee, _) = rv {
-                    if callee == "read_i64"
-                        && reads.get(&dest.local).copied().unwrap_or(0) == 0
-                    {
+                    if callee == "read_i64" && reads.get(&dest.local).copied().unwrap_or(0) == 0 {
                         return false;
                     }
                 }
@@ -1527,7 +1744,9 @@ pub fn eliminate_dead_pure_calls_mir_function(func: &mut MirFunction) -> usize {
             changed += before - block.statements.len();
         }
         removed += changed;
-        if changed == 0 { break; }
+        if changed == 0 {
+            break;
+        }
     }
     removed
 }
@@ -1545,7 +1764,11 @@ fn eliminate_dead_arena_resets(program: &mut MirProgram) -> usize {
     for func in &program.functions {
         for block in &func.blocks {
             for Statement::Assign(dest, rv) in &block.statements {
-                if dest.projections.iter().any(|p| matches!(p, Projection::Index(_))) {
+                if dest
+                    .projections
+                    .iter()
+                    .any(|p| matches!(p, Projection::Index(_)))
+                {
                     uses_arena = true;
                 }
                 match rv {
@@ -1565,7 +1788,9 @@ fn eliminate_dead_arena_resets(program: &mut MirProgram) -> usize {
             }
         }
     }
-    if uses_arena { return 0; }
+    if uses_arena {
+        return 0;
+    }
     let mut removed = 0usize;
     for func in &mut program.functions {
         for block in &mut func.blocks {

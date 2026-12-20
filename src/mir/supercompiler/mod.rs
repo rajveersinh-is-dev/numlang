@@ -196,7 +196,10 @@ fn sc_profile_report() {
             .map(|&pass| (pass, profile.sections[pass as usize]))
             .collect();
         rows.sort_by_key(|row| std::cmp::Reverse(row.1));
-        eprintln!("[supercompile-profile] total={:.3}ms", total.as_secs_f64() * 1e3);
+        eprintln!(
+            "[supercompile-profile] total={:.3}ms",
+            total.as_secs_f64() * 1e3
+        );
         for (pass, duration) in rows {
             let pct = if total.is_zero() {
                 0.0
@@ -352,159 +355,162 @@ pub fn supercompile_mir_program_with_cache(
     }
 
     sc_timed!(ScPass::Pass2, {
-    for func in &mut program.functions {
-        // Distilled functions still need Pass 2: global distillation fuses call
-        // compositions but does not run symbolic driving / recurrence solving.
-        // Skipping them here caused dynamic recurrence collapses to regress.
-        match mode {
-            SupercompileMode::Classic => {
-                // 1. Compute the CacheKey only when a cache is actually in use.
-                // The no-cache path used to hash a full Debug dump of `func`
-                // even though the key was immediately discarded.
-                let cache_key = opt_cache.map(|_| {
-                    let source_hash = sc_timed!(ScPass::Hashing, {
-                        cache::compute_composite_hash(&func.name, &funcs_map)
+        for func in &mut program.functions {
+            // Distilled functions still need Pass 2: global distillation fuses call
+            // compositions but does not run symbolic driving / recurrence solving.
+            // Skipping them here caused dynamic recurrence collapses to regress.
+            match mode {
+                SupercompileMode::Classic => {
+                    // 1. Compute the CacheKey only when a cache is actually in use.
+                    // The no-cache path used to hash a full Debug dump of `func`
+                    // even though the key was immediately discarded.
+                    let cache_key = opt_cache.map(|_| {
+                        let source_hash = sc_timed!(ScPass::Hashing, {
+                            cache::compute_composite_hash(&func.name, &funcs_map)
+                        });
+                        CacheKey::new(&func.name, source_hash, "generic").with_flags("mode=classic")
                     });
-                    CacheKey::new(&func.name, source_hash, "generic").with_flags("mode=classic")
-                });
 
-                // 2. Cache lookup
-                if let (Some(cache), Some(cache_key)) = (opt_cache, cache_key.as_ref()) {
-                    if let Some(cached) = cache.lookup(cache_key) {
-                        if let Ok(residual) =
-                            serde_json::from_str::<MirFunction>(&cached.residual_json)
-                        {
-                            *func = residual;
-                            // A cached residual may predate newer compaction passes. Re-run
-                            // the idempotent peephole compactor so cache hits get the same
-                            // code as freshly supercompiled functions.
-                            compact_mir_function(func);
-                            total_stats.nodes_explored += cached.stats_nodes_explored;
-                            total_stats.branches_pruned += cached.stats_branches_pruned;
-                            total_stats.loops_collapsed += cached.stats_loops_collapsed;
-                            total_stats.knots_tied += cached.stats_knots_tied;
-                            total_stats.calls_inlined += cached.stats_calls_inlined;
-                            total_stats.sc_bce_eliminated += cached.stats_sc_bce_eliminated;
-                            total_stats.residual_block_count += func.blocks.len();
-                            total_stats.residual_stmt_count += func
-                                .blocks
-                                .iter()
-                                .map(|b| b.statements.len())
-                                .sum::<usize>();
-                            continue; // skip driving entirely
+                    // 2. Cache lookup
+                    if let (Some(cache), Some(cache_key)) = (opt_cache, cache_key.as_ref()) {
+                        if let Some(cached) = cache.lookup(cache_key) {
+                            if let Ok(residual) =
+                                serde_json::from_str::<MirFunction>(&cached.residual_json)
+                            {
+                                *func = residual;
+                                // A cached residual may predate newer compaction passes. Re-run
+                                // the idempotent peephole compactor so cache hits get the same
+                                // code as freshly supercompiled functions.
+                                compact_mir_function(func);
+                                total_stats.nodes_explored += cached.stats_nodes_explored;
+                                total_stats.branches_pruned += cached.stats_branches_pruned;
+                                total_stats.loops_collapsed += cached.stats_loops_collapsed;
+                                total_stats.knots_tied += cached.stats_knots_tied;
+                                total_stats.calls_inlined += cached.stats_calls_inlined;
+                                total_stats.sc_bce_eliminated += cached.stats_sc_bce_eliminated;
+                                total_stats.residual_block_count += func.blocks.len();
+                                total_stats.residual_stmt_count += func
+                                    .blocks
+                                    .iter()
+                                    .map(|b| b.statements.len())
+                                    .sum::<usize>();
+                                continue; // skip driving entirely
+                            }
                         }
                     }
-                }
 
-                let (new_func, mut stats) =
-                    supercompile_mir_function_with_program_options_with_const_eval(
-                        func,
-                        &funcs_snapshot,
-                        parallel_residualize,
-                        !guard_active,
+                    let (new_func, mut stats) =
+                        supercompile_mir_function_with_program_options_with_const_eval(
+                            func,
+                            &funcs_snapshot,
+                            parallel_residualize,
+                            !guard_active,
+                        );
+                    let baseline_blocks = func.blocks.len();
+                    let residual_blocks = new_func.blocks.len();
+                    let has_uncollapsed_array_loops =
+                        func_has_array_writes(func) && stats.loops_collapsed == 0;
+                    // Revert if residual is more than 3× the baseline size AND no loops were collapsed
+                    // (if loops were collapsed the size is expected to shrink, not grow)
+                    let code_size_bloat = stats.loops_collapsed == 0
+                        && residual_blocks > 3 * baseline_blocks
+                        && baseline_blocks > 4; // only guard non-trivial functions
+
+                    let uncollapsed_knot = stats.knots_tied > 0;
+                    let has_unreachable = has_reachable_unreachable(&new_func);
+
+                    let cost_model = MrscCostModel::new();
+                    let base_cost =
+                        cost_model.evaluate_function(func, &SupercompilerStats::default());
+                    let sc_cost = cost_model.evaluate_function(&new_func, &stats);
+                    let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
+                    let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
+                    let cost_regression = sc_score > base_score;
+
+                    if !has_uncollapsed_array_loops
+                        && !code_size_bloat
+                        && !uncollapsed_knot
+                        && !has_unreachable
+                        && !cost_regression
+                    {
+                        *func = new_func;
+                    } else {
+                        reset_reverted_stats(&mut stats, func);
+                    }
+                    total_stats.nodes_explored += stats.nodes_explored;
+                    total_stats.branches_pruned += stats.branches_pruned;
+                    total_stats.loops_collapsed += stats.loops_collapsed;
+                    total_stats.knots_tied += stats.knots_tied;
+                    total_stats.calls_inlined += stats.calls_inlined;
+                    total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
+                    total_stats.residual_block_count += stats.residual_block_count;
+                    total_stats.residual_stmt_count += stats.residual_stmt_count;
+
+                    // 4. Cache store
+                    if let (Some(cache), Some(cache_key)) = (opt_cache, cache_key) {
+                        let entry = CachedSpecialization {
+                            key: cache_key,
+                            residual_json: serde_json::to_string(&func).unwrap_or_default(),
+                            stats_nodes_explored: stats.nodes_explored,
+                            stats_branches_pruned: stats.branches_pruned,
+                            stats_loops_collapsed: stats.loops_collapsed,
+                            stats_knots_tied: stats.knots_tied,
+                            stats_calls_inlined: stats.calls_inlined,
+                            stats_sc_bce_eliminated: stats.sc_bce_eliminated,
+                            stats_residual_block_count: stats.residual_block_count,
+                            stats_residual_stmt_count: stats.residual_stmt_count,
+                        };
+                        let _ = cache.store(&entry);
+                    }
+                }
+                SupercompileMode::Distill => {
+                    let driver = SupercompilerDriver::new(func)
+                        .with_program_functions(&funcs_snapshot)
+                        // Interprocedural driving substitutes literal call arguments
+                        // into callees and evaluates their bodies symbolically.  For
+                        // a closed program that would turn the whole computation
+                        // into a literal answer, so keep calls as runtime calls.
+                        .with_inlining(!guard_active)
+                        // Formula emission is runtime computation: the bound is a
+                        // symbolic parameter of the residual function, so the
+                        // emitted Mul/Add/Div chain executes on every call.
+                        .with_recurrence_solving(true);
+                    let budget = driver.config.max_inline_nodes;
+                    let mut tree = sc_timed!(ScPass::Driving, driver.run());
+                    let mut interner_clone = tree.interner.clone();
+                    let mut distill = DistillationEngine::new(func, &mut interner_clone);
+                    let folds = sc_timed!(ScPass::Distillation, {
+                        distill.distill_process_tree(&mut tree)
+                    });
+                    let mut stats = tree.stats.clone();
+                    let has_uncollapsed_array_loops =
+                        func_has_array_writes(func) && stats.loops_collapsed == 0;
+                    let uncollapsed_knot = stats.knots_tied > 0;
+                    let (_dead, _deduped) =
+                        sc_timed!(ScPass::Compact, compact_process_tree(&mut tree));
+                    let mut new_func =
+                        residualize_process_tree_parallel(&tree, func, parallel_residualize);
+                    let _stmts_removed =
+                        sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                    let _sr = sc_timed!(
+                        ScPass::StrengthReduce,
+                        strength_reduce_mir_function_with_const_eval(&mut new_func, !guard_active)
                     );
-                let baseline_blocks = func.blocks.len();
-                let residual_blocks = new_func.blocks.len();
-                let has_uncollapsed_array_loops =
-                    func_has_array_writes(func) && stats.loops_collapsed == 0;
-                // Revert if residual is more than 3× the baseline size AND no loops were collapsed
-                // (if loops were collapsed the size is expected to shrink, not grow)
-                let code_size_bloat = stats.loops_collapsed == 0
-                    && residual_blocks > 3 * baseline_blocks
-                    && baseline_blocks > 4; // only guard non-trivial functions
-
-                let uncollapsed_knot = stats.knots_tied > 0;
-                let has_unreachable = has_reachable_unreachable(&new_func);
-
-                let cost_model = MrscCostModel::new();
-                let base_cost = cost_model.evaluate_function(func, &SupercompilerStats::default());
-                let sc_cost = cost_model.evaluate_function(&new_func, &stats);
-                let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
-                let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
-                let cost_regression = sc_score > base_score;
-
-                if !has_uncollapsed_array_loops
-                    && !code_size_bloat
-                    && !uncollapsed_knot
-                    && !has_unreachable
-                    && !cost_regression
-                {
-                    *func = new_func;
-                } else {
-                    reset_reverted_stats(&mut stats, func);
-                }
-                total_stats.nodes_explored += stats.nodes_explored;
-                total_stats.branches_pruned += stats.branches_pruned;
-                total_stats.loops_collapsed += stats.loops_collapsed;
-                total_stats.knots_tied += stats.knots_tied;
-                total_stats.calls_inlined += stats.calls_inlined;
-                total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
-                total_stats.residual_block_count += stats.residual_block_count;
-                total_stats.residual_stmt_count += stats.residual_stmt_count;
-
-                // 4. Cache store
-                if let (Some(cache), Some(cache_key)) = (opt_cache, cache_key) {
-                    let entry = CachedSpecialization {
-                        key: cache_key,
-                        residual_json: serde_json::to_string(&func).unwrap_or_default(),
-                        stats_nodes_explored: stats.nodes_explored,
-                        stats_branches_pruned: stats.branches_pruned,
-                        stats_loops_collapsed: stats.loops_collapsed,
-                        stats_knots_tied: stats.knots_tied,
-                        stats_calls_inlined: stats.calls_inlined,
-                        stats_sc_bce_eliminated: stats.sc_bce_eliminated,
-                        stats_residual_block_count: stats.residual_block_count,
-                        stats_residual_stmt_count: stats.residual_stmt_count,
-                    };
-                    let _ = cache.store(&entry);
-                }
-            }
-            SupercompileMode::Distill => {
-                let driver = SupercompilerDriver::new(func)
-                    .with_program_functions(&funcs_snapshot)
-                    // Interprocedural driving substitutes literal call arguments
-                    // into callees and evaluates their bodies symbolically.  For
-                    // a closed program that would turn the whole computation
-                    // into a literal answer, so keep calls as runtime calls.
-                    .with_inlining(!guard_active)
-                    // Formula emission is runtime computation: the bound is a
-                    // symbolic parameter of the residual function, so the
-                    // emitted Mul/Add/Div chain executes on every call.
-                    .with_recurrence_solving(true);
-                let budget = driver.config.max_inline_nodes;
-                let mut tree = sc_timed!(ScPass::Driving, driver.run());
-                let mut interner_clone = tree.interner.clone();
-                let mut distill = DistillationEngine::new(func, &mut interner_clone);
-                let folds = sc_timed!(ScPass::Distillation, {
-                    distill.distill_process_tree(&mut tree)
-                });
-                let mut stats = tree.stats.clone();
-                let has_uncollapsed_array_loops =
-                    func_has_array_writes(func) && stats.loops_collapsed == 0;
-                let uncollapsed_knot = stats.knots_tied > 0;
-                let (_dead, _deduped) = sc_timed!(ScPass::Compact, compact_process_tree(&mut tree));
-                let mut new_func =
-                    residualize_process_tree_parallel(&tree, func, parallel_residualize);
-                let _stmts_removed =
-                    sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-                let _sr = sc_timed!(
-                    ScPass::StrengthReduce,
-                    strength_reduce_mir_function_with_const_eval(&mut new_func, !guard_active)
-                );
-                if _sr > 0 {
-                    let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-                }
-                let has_unreachable = has_reachable_unreachable(&new_func);
-                let cost_model = MrscCostModel::new();
-                let base_cost = cost_model.evaluate_function(func, &SupercompilerStats::default());
-                let sc_cost = cost_model.evaluate_function(&new_func, &stats);
-                let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
-                let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
-                let cost_regression = sc_score > base_score;
-                let profitable = is_profitable(&stats, budget, &tree);
-                let fold_profitable = tree.nodes.len() < budget && folds > 0;
-                if std::env::var_os("NUMLANG_DEBUG_DISTILL").is_some() {
-                    eprintln!(
+                    if _sr > 0 {
+                        let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                    }
+                    let has_unreachable = has_reachable_unreachable(&new_func);
+                    let cost_model = MrscCostModel::new();
+                    let base_cost =
+                        cost_model.evaluate_function(func, &SupercompilerStats::default());
+                    let sc_cost = cost_model.evaluate_function(&new_func, &stats);
+                    let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
+                    let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
+                    let cost_regression = sc_score > base_score;
+                    let profitable = is_profitable(&stats, budget, &tree);
+                    let fold_profitable = tree.nodes.len() < budget && folds > 0;
+                    if std::env::var_os("NUMLANG_DEBUG_DISTILL").is_some() {
+                        eprintln!(
                         "[distill-debug] fn={} loops_collapsed={} folds={} has_uncollapsed_array_loops={} uncollapsed_knot={} has_unreachable={} cost_regression={} base_score={} sc_score={} profitable={} fold_profitable={} tree_nodes={} budget={}",
                         func.name,
                         stats.loops_collapsed,
@@ -520,163 +526,170 @@ pub fn supercompile_mir_program_with_cache(
                         tree.nodes.len(),
                         budget,
                     );
-                }
-
-                if !has_uncollapsed_array_loops
-                    && !uncollapsed_knot
-                    && !has_unreachable
-                    && !cost_regression
-                    && (profitable || fold_profitable)
-                {
-                    stats.residual_block_count = new_func.blocks.len();
-                    stats.residual_stmt_count =
-                        new_func.blocks.iter().map(|b| b.statements.len()).sum();
-                    *func = new_func;
-                } else {
-                    reset_reverted_stats(&mut stats, func);
-                }
-                total_stats.nodes_explored += stats.nodes_explored;
-                total_stats.branches_pruned += stats.branches_pruned;
-                total_stats.loops_collapsed += stats.loops_collapsed + folds;
-                total_stats.knots_tied += stats.knots_tied;
-                total_stats.calls_inlined += stats.calls_inlined;
-                total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
-                total_stats.residual_block_count += stats.residual_block_count;
-                total_stats.residual_stmt_count += stats.residual_stmt_count;
-            }
-            SupercompileMode::Mrsc => {
-                let mrsc_engine = MultiResultEngine::new(func, &funcs_snapshot)
-                    .with_const_eval(!guard_active);
-                let (best_res, best_tree, _) = sc_timed!(ScPass::Mrsc, {
-                    match objective {
-                        "branch" => mrsc_engine.explore_and_select(&MinDynamicBranchObjective),
-                        "pareto" => mrsc_engine.explore_and_select(&ParetoObjective),
-                        _ => mrsc_engine.explore_and_select(&MinCodeSizeObjective),
                     }
-                });
-                let mut stats = best_tree.stats.clone();
-                let budget = SupercompilerDriver::new(func).config.max_inline_nodes;
-                let has_uncollapsed_array_loops =
-                    func_has_array_writes(func) && stats.loops_collapsed == 0;
-                let uncollapsed_knot = stats.knots_tied > 0;
-                let has_unreachable = has_reachable_unreachable(&best_res);
-                let cost_model = MrscCostModel::new();
-                let base_cost = cost_model.evaluate_function(func, &SupercompilerStats::default());
-                let sc_cost = cost_model.evaluate_function(&best_res, &stats);
-                let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
-                let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
-                let cost_regression = sc_score > base_score;
 
-                if !has_uncollapsed_array_loops
-                    && !uncollapsed_knot
-                    && !has_unreachable
-                    && !cost_regression
-                    && is_profitable(&stats, budget, &best_tree)
-                {
-                    let mut new_func = best_res;
-                    let _stmts_removed =
-                        sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-                    let _sr = sc_timed!(
-                        ScPass::StrengthReduce,
-                        strength_reduce_mir_function_with_const_eval(&mut new_func, !guard_active)
-                    );
-                    if _sr > 0 {
-                        let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-                    }
-                    stats.residual_block_count = new_func.blocks.len();
-                    stats.residual_stmt_count =
-                        new_func.blocks.iter().map(|b| b.statements.len()).sum();
-                    *func = new_func;
-                } else {
-                    reset_reverted_stats(&mut stats, func);
-                }
-                total_stats.nodes_explored += stats.nodes_explored;
-                total_stats.branches_pruned += stats.branches_pruned;
-                total_stats.loops_collapsed += stats.loops_collapsed;
-                total_stats.knots_tied += stats.knots_tied;
-                total_stats.calls_inlined += stats.calls_inlined;
-                total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
-                total_stats.residual_block_count += stats.residual_block_count;
-                total_stats.residual_stmt_count += stats.residual_stmt_count;
-            }
-            SupercompileMode::MrscExhaustive => {
-                let mrsc_obj = match objective {
-                    "speed" => MrscObjective::Speed,
-                    "size" => MrscObjective::Size,
-                    _ => MrscObjective::Balanced,
-                };
-                let config = IddfsOracleConfig {
-                    min_depth: 2,
-                    max_depth: 24,
-                    step_depth: 2,
-                    objective: mrsc_obj,
-                    exhaustive: true,
-                };
-                let oracle = MrscOracleEngine::new(func, &funcs_snapshot, config)
-                    .with_const_eval(!guard_active);
-                let (best_res, mut stats) = if let Some(cache) = opt_cache {
-                    if let Ok((res, _cost, from_cache)) = oracle.run_with_cache(cache) {
-                        let stats = SupercompilerStats {
-                            residual_block_count: res.blocks.len(),
-                            residual_stmt_count: res
-                                .blocks
-                                .iter()
-                                .map(|b| b.statements.len())
-                                .sum(),
-                            loops_collapsed: if from_cache { 0 } else { 1 },
-                            ..Default::default()
-                        };
-                        (res, stats)
+                    if !has_uncollapsed_array_loops
+                        && !uncollapsed_knot
+                        && !has_unreachable
+                        && !cost_regression
+                        && (profitable || fold_profitable)
+                    {
+                        stats.residual_block_count = new_func.blocks.len();
+                        stats.residual_stmt_count =
+                            new_func.blocks.iter().map(|b| b.statements.len()).sum();
+                        *func = new_func;
                     } else {
-                        let (_frontier, winner) =
-                            sc_timed!(ScPass::Mrsc, oracle.explore_iddfs());
+                        reset_reverted_stats(&mut stats, func);
+                    }
+                    total_stats.nodes_explored += stats.nodes_explored;
+                    total_stats.branches_pruned += stats.branches_pruned;
+                    total_stats.loops_collapsed += stats.loops_collapsed + folds;
+                    total_stats.knots_tied += stats.knots_tied;
+                    total_stats.calls_inlined += stats.calls_inlined;
+                    total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
+                    total_stats.residual_block_count += stats.residual_block_count;
+                    total_stats.residual_stmt_count += stats.residual_stmt_count;
+                }
+                SupercompileMode::Mrsc => {
+                    let mrsc_engine = MultiResultEngine::new(func, &funcs_snapshot)
+                        .with_const_eval(!guard_active);
+                    let (best_res, best_tree, _) = sc_timed!(ScPass::Mrsc, {
+                        match objective {
+                            "branch" => mrsc_engine.explore_and_select(&MinDynamicBranchObjective),
+                            "pareto" => mrsc_engine.explore_and_select(&ParetoObjective),
+                            _ => mrsc_engine.explore_and_select(&MinCodeSizeObjective),
+                        }
+                    });
+                    let mut stats = best_tree.stats.clone();
+                    let budget = SupercompilerDriver::new(func).config.max_inline_nodes;
+                    let has_uncollapsed_array_loops =
+                        func_has_array_writes(func) && stats.loops_collapsed == 0;
+                    let uncollapsed_knot = stats.knots_tied > 0;
+                    let has_unreachable = has_reachable_unreachable(&best_res);
+                    let cost_model = MrscCostModel::new();
+                    let base_cost =
+                        cost_model.evaluate_function(func, &SupercompilerStats::default());
+                    let sc_cost = cost_model.evaluate_function(&best_res, &stats);
+                    let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
+                    let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
+                    let cost_regression = sc_score > base_score;
+
+                    if !has_uncollapsed_array_loops
+                        && !uncollapsed_knot
+                        && !has_unreachable
+                        && !cost_regression
+                        && is_profitable(&stats, budget, &best_tree)
+                    {
+                        let mut new_func = best_res;
+                        let _stmts_removed =
+                            sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                        let _sr = sc_timed!(
+                            ScPass::StrengthReduce,
+                            strength_reduce_mir_function_with_const_eval(
+                                &mut new_func,
+                                !guard_active
+                            )
+                        );
+                        if _sr > 0 {
+                            let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                        }
+                        stats.residual_block_count = new_func.blocks.len();
+                        stats.residual_stmt_count =
+                            new_func.blocks.iter().map(|b| b.statements.len()).sum();
+                        *func = new_func;
+                    } else {
+                        reset_reverted_stats(&mut stats, func);
+                    }
+                    total_stats.nodes_explored += stats.nodes_explored;
+                    total_stats.branches_pruned += stats.branches_pruned;
+                    total_stats.loops_collapsed += stats.loops_collapsed;
+                    total_stats.knots_tied += stats.knots_tied;
+                    total_stats.calls_inlined += stats.calls_inlined;
+                    total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
+                    total_stats.residual_block_count += stats.residual_block_count;
+                    total_stats.residual_stmt_count += stats.residual_stmt_count;
+                }
+                SupercompileMode::MrscExhaustive => {
+                    let mrsc_obj = match objective {
+                        "speed" => MrscObjective::Speed,
+                        "size" => MrscObjective::Size,
+                        _ => MrscObjective::Balanced,
+                    };
+                    let config = IddfsOracleConfig {
+                        min_depth: 2,
+                        max_depth: 24,
+                        step_depth: 2,
+                        objective: mrsc_obj,
+                        exhaustive: true,
+                    };
+                    let oracle = MrscOracleEngine::new(func, &funcs_snapshot, config)
+                        .with_const_eval(!guard_active);
+                    let (best_res, mut stats) = if let Some(cache) = opt_cache {
+                        if let Ok((res, _cost, from_cache)) = oracle.run_with_cache(cache) {
+                            let stats = SupercompilerStats {
+                                residual_block_count: res.blocks.len(),
+                                residual_stmt_count: res
+                                    .blocks
+                                    .iter()
+                                    .map(|b| b.statements.len())
+                                    .sum(),
+                                loops_collapsed: if from_cache { 0 } else { 1 },
+                                ..Default::default()
+                            };
+                            (res, stats)
+                        } else {
+                            let (_frontier, winner) =
+                                sc_timed!(ScPass::Mrsc, oracle.explore_iddfs());
+                            let stats = winner.tree.stats.clone();
+                            (winner.residual, stats)
+                        }
+                    } else {
+                        let (_frontier, winner) = sc_timed!(ScPass::Mrsc, oracle.explore_iddfs());
                         let stats = winner.tree.stats.clone();
                         (winner.residual, stats)
-                    }
-                } else {
-                    let (_frontier, winner) =
-                        sc_timed!(ScPass::Mrsc, oracle.explore_iddfs());
-                    let stats = winner.tree.stats.clone();
-                    (winner.residual, stats)
-                };
-                let has_unreachable = has_reachable_unreachable(&best_res);
-                let cost_model = MrscCostModel::new();
-                let base_cost = cost_model.evaluate_function(func, &SupercompilerStats::default());
-                let sc_cost = cost_model.evaluate_function(&best_res, &stats);
-                let base_score = cost_model.score(&base_cost, mrsc_obj);
-                let sc_score = cost_model.score(&sc_cost, mrsc_obj);
-                let cost_regression = sc_score > base_score;
+                    };
+                    let has_unreachable = has_reachable_unreachable(&best_res);
+                    let cost_model = MrscCostModel::new();
+                    let base_cost =
+                        cost_model.evaluate_function(func, &SupercompilerStats::default());
+                    let sc_cost = cost_model.evaluate_function(&best_res, &stats);
+                    let base_score = cost_model.score(&base_cost, mrsc_obj);
+                    let sc_score = cost_model.score(&sc_cost, mrsc_obj);
+                    let cost_regression = sc_score > base_score;
 
-                if !has_unreachable && !cost_regression {
-                    let mut new_func = best_res;
-                    let _stmts_removed =
-                        sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-                    let _sr = sc_timed!(
-                        ScPass::StrengthReduce,
-                        strength_reduce_mir_function_with_const_eval(&mut new_func, !guard_active)
-                    );
-                    if _sr > 0 {
-                        let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                    if !has_unreachable && !cost_regression {
+                        let mut new_func = best_res;
+                        let _stmts_removed =
+                            sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                        let _sr = sc_timed!(
+                            ScPass::StrengthReduce,
+                            strength_reduce_mir_function_with_const_eval(
+                                &mut new_func,
+                                !guard_active
+                            )
+                        );
+                        if _sr > 0 {
+                            let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
+                        }
+                        stats.residual_block_count = new_func.blocks.len();
+                        stats.residual_stmt_count =
+                            new_func.blocks.iter().map(|b| b.statements.len()).sum();
+                        *func = new_func;
+                    } else {
+                        reset_reverted_stats(&mut stats, func);
                     }
-                    stats.residual_block_count = new_func.blocks.len();
-                    stats.residual_stmt_count =
-                        new_func.blocks.iter().map(|b| b.statements.len()).sum();
-                    *func = new_func;
-                } else {
-                    reset_reverted_stats(&mut stats, func);
+
+                    total_stats.nodes_explored += stats.nodes_explored;
+                    total_stats.branches_pruned += stats.branches_pruned;
+                    total_stats.loops_collapsed += stats.loops_collapsed;
+                    total_stats.knots_tied += stats.knots_tied;
+                    total_stats.calls_inlined += stats.calls_inlined;
+                    total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
+                    total_stats.residual_block_count += stats.residual_block_count;
+                    total_stats.residual_stmt_count += stats.residual_stmt_count;
                 }
-
-                total_stats.nodes_explored += stats.nodes_explored;
-                total_stats.branches_pruned += stats.branches_pruned;
-                total_stats.loops_collapsed += stats.loops_collapsed;
-                total_stats.knots_tied += stats.knots_tied;
-                total_stats.calls_inlined += stats.calls_inlined;
-                total_stats.sc_bce_eliminated += stats.sc_bce_eliminated;
-                total_stats.residual_block_count += stats.residual_block_count;
-                total_stats.residual_stmt_count += stats.residual_stmt_count;
             }
         }
-    }
     });
 
     if let Some(cache) = opt_cache {
@@ -858,7 +871,10 @@ pub fn supercompile_mir_function_with_stats(
     let (_dead, _deduped) = sc_timed!(ScPass::Compact, compact_process_tree(&mut tree));
     let mut new_func = residualize_process_tree(&tree, func);
     let _stmts_removed = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-    let _sr = sc_timed!(ScPass::StrengthReduce, strength_reduce_mir_function(&mut new_func));
+    let _sr = sc_timed!(
+        ScPass::StrengthReduce,
+        strength_reduce_mir_function(&mut new_func)
+    );
     if _sr > 0 {
         let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
     }
@@ -928,7 +944,10 @@ pub fn supercompile_mir_function_with_program_options_with_const_eval(
     let (_dead, _deduped) = sc_timed!(ScPass::Compact, compact_process_tree(&mut tree));
     let mut new_func = residualize_process_tree_parallel(&tree, func, parallel_residualize);
     let _stmts_removed = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
-    let _sr = sc_timed!(ScPass::StrengthReduce, strength_reduce_mir_function(&mut new_func));
+    let _sr = sc_timed!(
+        ScPass::StrengthReduce,
+        strength_reduce_mir_function(&mut new_func)
+    );
     if _sr > 0 {
         let _ = sc_timed!(ScPass::Compact, compact_mir_function(&mut new_func));
     }
@@ -1022,7 +1041,10 @@ mod pass1_equivalence_tests {
             let mut actual = expected.clone();
             old_pass1(&mut expected);
             new_pass1(&mut actual);
-            assert_eq!(expected.functions, actual.functions, "Pass 1 mismatch: {path}");
+            assert_eq!(
+                expected.functions, actual.functions,
+                "Pass 1 mismatch: {path}"
+            );
         }
     }
 }

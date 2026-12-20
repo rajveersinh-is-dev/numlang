@@ -794,7 +794,8 @@ impl<'a> FunctionTranslationState<'a> {
                             let print_i64_func = self
                                 .module
                                 .declare_func_in_func(self.print_i64_id, builder.func);
-                            let nl_flag = builder.ins().iconst(types::I32, if is_nl { 1 } else { 0 });
+                            let nl_flag =
+                                builder.ins().iconst(types::I32, if is_nl { 1 } else { 0 });
                             builder.ins().call(print_i64_func, &[val_i64, nl_flag]);
                             nl_emitted = true;
                         }

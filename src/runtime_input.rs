@@ -76,25 +76,20 @@ pub fn typed_program_has_runtime_input(program: &TypedProgram) -> bool {
     {
         return true;
     }
-    program
-        .functions
-        .iter()
-        .any(|f| scan_typed_block(&f.body))
+    program.functions.iter().any(|f| scan_typed_block(&f.body))
 }
 
 fn scan_typed_block(block: &crate::typecheck::typed_ast::TypedBlock) -> bool {
     block.stmts.iter().any(|stmt| match stmt {
-        TypedStmt::Let { value, .. }
-        | TypedStmt::Assign { value, .. }
-        | TypedStmt::Expr(value) => scan_typed_expr(value),
+        TypedStmt::Let { value, .. } | TypedStmt::Assign { value, .. } | TypedStmt::Expr(value) => {
+            scan_typed_expr(value)
+        }
         TypedStmt::IndexAssign { index, value, .. } => {
             scan_typed_expr(index) || scan_typed_expr(value)
         }
         TypedStmt::FieldAssign { value, .. } => scan_typed_expr(value),
         TypedStmt::Return(Some(value), _) => scan_typed_expr(value),
-        TypedStmt::Return(None, _)
-        | TypedStmt::Break(_)
-        | TypedStmt::Continue(_) => false,
+        TypedStmt::Return(None, _) | TypedStmt::Break(_) | TypedStmt::Continue(_) => false,
         TypedStmt::For { lo, hi, body, .. } => {
             scan_typed_expr(lo) || scan_typed_expr(hi) || scan_typed_block(body)
         }
@@ -108,9 +103,9 @@ fn scan_typed_block(block: &crate::typecheck::typed_ast::TypedBlock) -> bool {
                 || scan_typed_block(then_branch)
                 || else_branch.as_ref().is_some_and(scan_typed_block)
         }
-        TypedStmt::While { condition, body, .. } => {
-            scan_typed_expr(condition) || scan_typed_block(body)
-        }
+        TypedStmt::While {
+            condition, body, ..
+        } => scan_typed_expr(condition) || scan_typed_block(body),
     })
 }
 
@@ -121,21 +116,15 @@ fn scan_typed_expr(expr: &TypedExpr) -> bool {
         }
         TypedExpr::Unary { expr, .. } | TypedExpr::Box { inner: expr, .. } => scan_typed_expr(expr),
         TypedExpr::Deref { inner, .. } => scan_typed_expr(inner),
-        TypedExpr::Binary { left, right, .. } => {
-            scan_typed_expr(left) || scan_typed_expr(right)
-        }
+        TypedExpr::Binary { left, right, .. } => scan_typed_expr(left) || scan_typed_expr(right),
         TypedExpr::ArrayLiteral { elements, .. } => elements.iter().any(scan_typed_expr),
         TypedExpr::EnumConstructor { args, .. } => args.iter().any(scan_typed_expr),
-        TypedExpr::Index { target, index, .. } => {
-            scan_typed_expr(target) || scan_typed_expr(index)
-        }
-        TypedExpr::StructLiteral { fields, .. } => {
-            fields.iter().any(|(_, e)| scan_typed_expr(e))
-        }
+        TypedExpr::Index { target, index, .. } => scan_typed_expr(target) || scan_typed_expr(index),
+        TypedExpr::StructLiteral { fields, .. } => fields.iter().any(|(_, e)| scan_typed_expr(e)),
         TypedExpr::FieldAccess { target, .. } => scan_typed_expr(target),
-        TypedExpr::Match { scrutinee, arms, .. } => {
-            scan_typed_expr(scrutinee) || arms.iter().any(|arm| scan_typed_expr(&arm.body))
-        }
+        TypedExpr::Match {
+            scrutinee, arms, ..
+        } => scan_typed_expr(scrutinee) || arms.iter().any(|arm| scan_typed_expr(&arm.body)),
         TypedExpr::Lambda { body, .. } => scan_typed_expr(body),
         TypedExpr::CallIndirect { callee, args, .. } => {
             scan_typed_expr(callee) || args.iter().any(scan_typed_expr)

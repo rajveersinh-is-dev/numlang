@@ -311,7 +311,11 @@ fn main() -> i64 {
         .iter()
         .find(|e| e.name.starts_with("ClosureTag_"))
         .expect("escaping closure must produce a ClosureTag enum");
-    assert_eq!(closure_enum.variants.len(), 1, "one variant for one closure");
+    assert_eq!(
+        closure_enum.variants.len(),
+        1,
+        "one variant for one closure"
+    );
 
     // The dispatch of the escaping closure must go through a Switch.
     let mut switch_found = false;

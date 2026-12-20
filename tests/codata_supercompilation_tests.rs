@@ -521,7 +521,10 @@ fn place(name: &str) -> Place {
 fn stmt_const(name: &str, v: i64) -> Statement {
     Statement::Assign(
         place(name),
-        Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, Type::I64)),
+        Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(
+            v,
+            Type::I64,
+        )),
     )
 }
 
@@ -536,13 +539,41 @@ fn test_stream_thunk_demand_fully_demanded_in_loop() {
         params: vec![("n".to_string(), Type::I64)],
         return_ty: Type::I64,
         locals: vec![
-            MirLocalDecl { name: "n".to_string(), ty: Type::I64, mutable: false },
-            MirLocalDecl { name: "t".to_string(), ty: Type::I64, mutable: true },
-            MirLocalDecl { name: "i".to_string(), ty: Type::I64, mutable: true },
-            MirLocalDecl { name: "cond1".to_string(), ty: Type::Bool, mutable: false },
-            MirLocalDecl { name: "cond2".to_string(), ty: Type::Bool, mutable: false },
-            MirLocalDecl { name: "_thunk".to_string(), ty: Type::I64, mutable: false },
-            MirLocalDecl { name: "_res".to_string(), ty: Type::I64, mutable: true },
+            MirLocalDecl {
+                name: "n".to_string(),
+                ty: Type::I64,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "t".to_string(),
+                ty: Type::I64,
+                mutable: true,
+            },
+            MirLocalDecl {
+                name: "i".to_string(),
+                ty: Type::I64,
+                mutable: true,
+            },
+            MirLocalDecl {
+                name: "cond1".to_string(),
+                ty: Type::Bool,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "cond2".to_string(),
+                ty: Type::Bool,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "_thunk".to_string(),
+                ty: Type::I64,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "_res".to_string(),
+                ty: Type::I64,
+                mutable: true,
+            },
         ],
         blocks: vec![
             // bb0: entry: t = 0; i = 0; branch bb1
@@ -550,7 +581,9 @@ fn test_stream_thunk_demand_fully_demanded_in_loop() {
                 id: BasicBlockId(0),
                 arguments: vec![],
                 statements: vec![stmt_const("t", 0), stmt_const("i", 0)],
-                terminator: Terminator::Branch { target: BasicBlockId(1) },
+                terminator: Terminator::Branch {
+                    target: BasicBlockId(1),
+                },
             },
             // bb1: header: cond1 = i < n; BranchIf(cond1, bb2, bb5)
             MirBasicBlock {
@@ -571,7 +604,9 @@ fn test_stream_thunk_demand_fully_demanded_in_loop() {
                 id: BasicBlockId(2),
                 arguments: vec![],
                 statements: vec![],
-                terminator: Terminator::Branch { target: BasicBlockId(3) },
+                terminator: Terminator::Branch {
+                    target: BasicBlockId(3),
+                },
             },
             // bb3: internal branch: cond2 = true; BranchIf(cond2, bb4, bb5)
             MirBasicBlock {
@@ -609,7 +644,9 @@ fn test_stream_thunk_demand_fully_demanded_in_loop() {
                 id: BasicBlockId(5),
                 arguments: vec![],
                 statements: vec![],
-                terminator: Terminator::Return { value: Some(place("t")) },
+                terminator: Terminator::Return {
+                    value: Some(place("t")),
+                },
             },
         ],
         is_distilled: false,
@@ -642,9 +679,21 @@ fn test_stream_thunk_demand_not_forced_outside_loop() {
         params: vec![("cond".to_string(), Type::Bool)],
         return_ty: Type::I64,
         locals: vec![
-            MirLocalDecl { name: "cond".to_string(), ty: Type::Bool, mutable: false },
-            MirLocalDecl { name: "_thunk".to_string(), ty: Type::I64, mutable: false },
-            MirLocalDecl { name: "_res".to_string(), ty: Type::I64, mutable: true },
+            MirLocalDecl {
+                name: "cond".to_string(),
+                ty: Type::Bool,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "_thunk".to_string(),
+                ty: Type::I64,
+                mutable: false,
+            },
+            MirLocalDecl {
+                name: "_res".to_string(),
+                ty: Type::I64,
+                mutable: true,
+            },
         ],
         blocks: vec![
             // bb0: _thunk = Thunk{step}; BranchIf(cond, bb1, bb2)

@@ -10,11 +10,11 @@
 
 use numlang::ast::{BinaryOp, UnaryOp};
 use numlang::mir::lower::{lower_program, MirProgram, Rvalue, Statement};
-use numlang::mir::Terminator;
 use numlang::mir::supercompiler::generalize::solve_recurrence;
 use numlang::mir::supercompiler::supercompile_mir_program;
 use numlang::mir::supercompiler::term::{SymTerm, TermInterner};
 use numlang::mir::Place;
+use numlang::mir::Terminator;
 use numlang::parser::parse;
 use numlang::token::tokenize;
 use numlang::typecheck::typecheck;
@@ -98,7 +98,10 @@ fn iterate_wrapping(samples: &[i64], degree: usize, k: i64) -> i64 {
 
 /// Exact closed-form value modulo 2^64 (reference oracle for large k).
 fn exact_wrapped(cfg: &PolyConfig, k: i64) -> i64 {
-    assert!(k >= 0, "reference only defined for non-negative iteration counts");
+    assert!(
+        k >= 0,
+        "reference only defined for non-negative iteration counts"
+    );
     const MASK: u128 = (1u128 << 64) - 1;
     let ku = k as u128;
     let mut acc: u128 = cfg.s0 as u64 as u128;
@@ -132,7 +135,9 @@ fn eval(interner: &TermInterner, id: numlang::mir::supercompiler::term::SymTermI
                 (BinaryOp::Add, Val::Int(a), Val::Int(b)) => Val::Int(a.wrapping_add(b)),
                 (BinaryOp::Sub, Val::Int(a), Val::Int(b)) => Val::Int(a.wrapping_sub(b)),
                 (BinaryOp::Mul, Val::Int(a), Val::Int(b)) => Val::Int(a.wrapping_mul(b)),
-                (BinaryOp::Div, Val::Int(_), Val::Int(0)) => panic!("division by zero in closed form"),
+                (BinaryOp::Div, Val::Int(_), Val::Int(0)) => {
+                    panic!("division by zero in closed form")
+                }
                 (BinaryOp::Div, Val::Int(a), Val::Int(b)) => Val::Int(a / b),
                 (BinaryOp::Mod, Val::Int(a), Val::Int(b)) => Val::Int(a % b),
                 (BinaryOp::BitAnd, Val::Int(a), Val::Int(b)) => Val::Int(a & b),
@@ -166,7 +171,11 @@ fn eval(interner: &TermInterner, id: numlang::mir::supercompiler::term::SymTermI
     }
 }
 
-fn closed_form_value(interner: &TermInterner, id: numlang::mir::supercompiler::term::SymTermId, k: i64) -> i64 {
+fn closed_form_value(
+    interner: &TermInterner,
+    id: numlang::mir::supercompiler::term::SymTermId,
+    k: i64,
+) -> i64 {
     match eval(interner, id, k) {
         Val::Int(v) => v,
         Val::Bool(_) => panic!("closed form is not an integer"),
@@ -183,7 +192,8 @@ fn solve_cfg(cfg: &PolyConfig) -> (TermInterner, numlang::mir::supercompiler::te
         },
         Type::I64,
     );
-    let form = solve_recurrence(&samples, n, &mut interner).expect("solve_recurrence must produce a closed form");
+    let form = solve_recurrence(&samples, n, &mut interner)
+        .expect("solve_recurrence must produce a closed form");
     (interner, form)
 }
 
@@ -212,31 +222,138 @@ fn check_cfg(cfg: &PolyConfig, ks: &[i64], verify_iter: bool) {
 fn cfgs() -> Vec<PolyConfig> {
     let mut v = Vec::with_capacity(32);
     // Degree 2: quadratic / triangular (d3 = d4 = 0).
-    v.push(PolyConfig { degree: 2, s0: 0, d1: 1, d2: 1, d3: 0, d4: 0 });
-    v.push(PolyConfig { degree: 2, s0: 0, d1: 0, d2: 1, d3: 0, d4: 0 });
-    v.push(PolyConfig { degree: 2, s0: 5, d1: -3, d2: 7, d3: 0, d4: 0 });
-    v.push(PolyConfig { degree: 2, s0: -100, d1: -1, d2: -2, d3: 0, d4: 0 });
-    v.push(PolyConfig { degree: 2, s0: 0, d1: 12345, d2: -9, d3: 0, d4: 0 });
+    v.push(PolyConfig {
+        degree: 2,
+        s0: 0,
+        d1: 1,
+        d2: 1,
+        d3: 0,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 2,
+        s0: 0,
+        d1: 0,
+        d2: 1,
+        d3: 0,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 2,
+        s0: 5,
+        d1: -3,
+        d2: 7,
+        d3: 0,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 2,
+        s0: -100,
+        d1: -1,
+        d2: -2,
+        d3: 0,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 2,
+        s0: 0,
+        d1: 12345,
+        d2: -9,
+        d3: 0,
+        d4: 0,
+    });
     // Degree 3: cubic (d4 = 0, d3 != 0).
     for d3 in [1i64, 2, 3, 4, 5, 6, 7, 9, -1, -2, -6, -7, -9] {
-        v.push(PolyConfig { degree: 3, s0: 0, d1: 0, d2: 0, d3, d4: 0 });
+        v.push(PolyConfig {
+            degree: 3,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3,
+            d4: 0,
+        });
     }
-    v.push(PolyConfig { degree: 3, s0: 0, d1: 1, d2: 1, d3: 1, d4: 0 });
-    v.push(PolyConfig { degree: 3, s0: 10, d1: -4, d2: 3, d3: -5, d4: 0 });
-    v.push(PolyConfig { degree: 3, s0: -7, d1: 5, d2: 0, d3: -3, d4: 0 });
-    v.push(PolyConfig { degree: 3, s0: 0, d1: 0, d2: 5, d3: 4, d4: 0 });
+    v.push(PolyConfig {
+        degree: 3,
+        s0: 0,
+        d1: 1,
+        d2: 1,
+        d3: 1,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 3,
+        s0: 10,
+        d1: -4,
+        d2: 3,
+        d3: -5,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 3,
+        s0: -7,
+        d1: 5,
+        d2: 0,
+        d3: -3,
+        d4: 0,
+    });
+    v.push(PolyConfig {
+        degree: 3,
+        s0: 0,
+        d1: 0,
+        d2: 5,
+        d3: 4,
+        d4: 0,
+    });
     // Degree 4: quartic (d4 != 0).
     for d4 in [1i64, 2, 3, 4, 5, 6, 7, 8, 9, 12, 24, -1, -5, -24] {
-        v.push(PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 0, d4 });
+        v.push(PolyConfig {
+            degree: 4,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 0,
+            d4,
+        });
     }
-    v.push(PolyConfig { degree: 4, s0: 0, d1: 1, d2: 1, d3: 1, d4: 1 });
-    v.push(PolyConfig { degree: 4, s0: 7, d1: -2, d2: 5, d3: -3, d4: 7 });
-    v.push(PolyConfig { degree: 4, s0: 0, d1: 0, d2: 1, d3: 0, d4: -9 });
-    v.push(PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 1, d4: 2 });
+    v.push(PolyConfig {
+        degree: 4,
+        s0: 0,
+        d1: 1,
+        d2: 1,
+        d3: 1,
+        d4: 1,
+    });
+    v.push(PolyConfig {
+        degree: 4,
+        s0: 7,
+        d1: -2,
+        d2: 5,
+        d3: -3,
+        d4: 7,
+    });
+    v.push(PolyConfig {
+        degree: 4,
+        s0: 0,
+        d1: 0,
+        d2: 1,
+        d3: 0,
+        d4: -9,
+    });
+    v.push(PolyConfig {
+        degree: 4,
+        s0: 0,
+        d1: 0,
+        d2: 0,
+        d3: 1,
+        d4: 2,
+    });
     v
 }
 
-const SMALL_KS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 32, 97, 1000, 65_536, 65_537, 1_000_003];
+const SMALL_KS: &[i64] = &[
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 32, 97, 1000, 65_536, 65_537, 1_000_003,
+];
 const LARGE_KS: &[i64] = &[4_194_305, 8_388_617, 16_777_223];
 const HUGE_KS: &[i64] = &[4_000_000_000];
 
@@ -277,16 +394,86 @@ fn huge_k_matches_reference() {
 #[test]
 fn large_n_iterative_simulation() {
     let reps = [
-        PolyConfig { degree: 2, s0: 0, d1: 1, d2: 1, d3: 0, d4: 0 },
-        PolyConfig { degree: 2, s0: 5, d1: -3, d2: 7, d3: 0, d4: 0 },
-        PolyConfig { degree: 3, s0: 0, d1: 0, d2: 0, d3: 1, d4: 0 },
-        PolyConfig { degree: 3, s0: 0, d1: 0, d2: 0, d3: -1, d4: 0 },
-        PolyConfig { degree: 3, s0: 0, d1: 0, d2: 0, d3: 2, d4: 0 },
-        PolyConfig { degree: 3, s0: 0, d1: 0, d2: 0, d3: 6, d4: 0 },
-        PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 0, d4: 1 },
-        PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 0, d4: -1 },
-        PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 0, d4: 24 },
-        PolyConfig { degree: 4, s0: 0, d1: 0, d2: 0, d3: 0, d4: 6 },
+        PolyConfig {
+            degree: 2,
+            s0: 0,
+            d1: 1,
+            d2: 1,
+            d3: 0,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 2,
+            s0: 5,
+            d1: -3,
+            d2: 7,
+            d3: 0,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 3,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 1,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 3,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: -1,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 3,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 2,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 3,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 6,
+            d4: 0,
+        },
+        PolyConfig {
+            degree: 4,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 0,
+            d4: 1,
+        },
+        PolyConfig {
+            degree: 4,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 0,
+            d4: -1,
+        },
+        PolyConfig {
+            degree: 4,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 0,
+            d4: 24,
+        },
+        PolyConfig {
+            degree: 4,
+            s0: 0,
+            d1: 0,
+            d2: 0,
+            d3: 0,
+            d4: 6,
+        },
     ];
     for cfg in reps {
         check_cfg(&cfg, LARGE_KS, true);
@@ -338,11 +525,7 @@ fn run_runtime_pow_exe(exe: &Path, arg: i64) -> i64 {
         .expect("run generated executable");
     // The generated program returns the computed value from `main`, so a
     // non-zero process exit code is normal (it is the result on Windows).
-    assert!(
-        out.status.code().is_some(),
-        "no exit code for arg {}",
-        arg
-    );
+    assert!(out.status.code().is_some(), "no exit code for arg {}", arg);
     // The bench entry prints `<result> COMPUTE_NS: <ticks>` on one line.
     let text = String::from_utf8_lossy(&out.stdout);
     let token = text
@@ -413,9 +596,9 @@ fn eval_collapsed_mir(mir: &MirProgram, n: i64) -> i64 {
         .blocks
         .iter()
         .find(|b| {
-            b.statements.iter().any(|Statement::Assign(dest, _)| {
-                dest.local.starts_with("__rgp_")
-            })
+            b.statements
+                .iter()
+                .any(|Statement::Assign(dest, _)| dest.local.starts_with("__rgp_"))
         })
         .expect("no collapse block in MIR");
     for Statement::Assign(dest, rv) in &collapse_block.statements {
@@ -553,4 +736,3 @@ fn runtime_exponent_collapse_is_base_and_modulus_general() {
         let _ = std::fs::remove_file(&exe_path);
     }
 }
-

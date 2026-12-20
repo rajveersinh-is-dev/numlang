@@ -85,10 +85,7 @@ fn local_type_of(func: &MirFunction, name: &str) -> Type {
 /// Places referenced by an Rvalue, for escape analysis.
 fn rvalue_places(rv: &Rvalue) -> Vec<&Place> {
     match rv {
-        Rvalue::Use(p)
-        | Rvalue::Discriminant(p)
-        | Rvalue::Alloc(p)
-        | Rvalue::Load(p) => vec![p],
+        Rvalue::Use(p) | Rvalue::Discriminant(p) | Rvalue::Alloc(p) | Rvalue::Load(p) => vec![p],
         Rvalue::BinaryOp(_, a, b) => vec![a, b],
         Rvalue::Select(c, t, e) => vec![c, t, e],
         Rvalue::UnaryOp(_, p) => vec![p],
@@ -160,7 +157,9 @@ fn local_uses(func: &MirFunction, alloc: (usize, usize)) -> BTreeMap<String, Vec
         }
         // Force: the thunk is a bare local name, not a Place.
         if let Terminator::Force { thunk, .. } = &block.terminator {
-            uses.entry(thunk.clone()).or_default().push(UseKind::Dispatch);
+            uses.entry(thunk.clone())
+                .or_default()
+                .push(UseKind::Dispatch);
         }
     }
     uses
@@ -343,11 +342,10 @@ fn rewrite_non_escaping_closures(program: &mut MirProgram, stats: &mut Defunctio
                         let nc = &non_escaping[owner];
                         let mut call_args = nc.captured_copies.clone();
                         call_args.extend(args.iter().cloned());
-                        rewrite = Some((
-                            dest.clone(),
-                            Rvalue::Call(nc.fn_name.clone(), call_args),
-                        ));
-                        new_term = Some(Terminator::Branch { target: next.clone() });
+                        rewrite = Some((dest.clone(), Rvalue::Call(nc.fn_name.clone(), call_args)));
+                        new_term = Some(Terminator::Branch {
+                            target: next.clone(),
+                        });
                         stats.closures_inlined += 1;
                     }
                 }
@@ -542,9 +540,7 @@ pub fn defunctionalize_program(program: &mut MirProgram) -> DefunctionalizeStats
                                 let cap_temp = Place {
                                     local: format!(
                                         "_dt_cap_{}_{}_{}",
-                                        variant.fn_name,
-                                        j,
-                                        arm_bb_id.0
+                                        variant.fn_name, j, arm_bb_id.0
                                     ),
                                     projections: vec![],
                                 };

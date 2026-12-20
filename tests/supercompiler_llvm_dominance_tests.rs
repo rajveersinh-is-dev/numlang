@@ -325,9 +325,9 @@ fn test_coopt_05_head_to_head_dominance_matrix() {
 
 #[test]
 fn test_coopt_06_llvm_and_cranelift_residuals_match_on_benchmark_set() {
+    use numlang::codegen::compile_mir_to_obj;
     use numlang::codegen::linker::link_executable;
     use numlang::codegen::llvm_backend::{LlvmCompiler, OptLevel};
-    use numlang::codegen::compile_mir_to_obj;
     use numlang::mir::supercompiler::supercompile_mir_program;
     use std::process::Command;
 

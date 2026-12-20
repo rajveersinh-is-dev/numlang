@@ -603,7 +603,8 @@ impl CraneliftCompiler {
             .or_else(|| crate::opt::recursion::try_lower_tail_calls(func))
             .unwrap_or_else(|| func.body.clone());
         let dynamically_indexed_arrays = collect_dynamically_indexed_arrays(&body_to_translate);
-        let known_non_negative_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let known_non_negative_vars: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         let known_u32_vars: std::collections::HashSet<String> = std::collections::HashSet::new();
         let known_var_bounds: HashMap<String, i64> = HashMap::new();
         let mut const_pool = HashMap::new();

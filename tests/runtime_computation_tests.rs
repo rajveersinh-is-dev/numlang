@@ -17,8 +17,8 @@ use numlang::mir::lower::{lower_program, Rvalue, Statement};
 use numlang::mir::supercompiler::supercompile_mir_program;
 use numlang::parser::parse;
 use numlang::token::tokenize;
-use numlang::typecheck::typed_ast::TypedLiteral;
 use numlang::typecheck::typecheck;
+use numlang::typecheck::typed_ast::TypedLiteral;
 use std::fs;
 use std::process::Command;
 
@@ -84,12 +84,9 @@ fn constant_input_program_computes_at_runtime() {
     );
 
     // It must contain arithmetic (or a loop) that executes on every run.
-    let has_arithmetic = statements.iter().any(|stmt| {
-        matches!(
-            stmt,
-            Statement::Assign(_, Rvalue::BinaryOp(_, _, _))
-        )
-    });
+    let has_arithmetic = statements
+        .iter()
+        .any(|stmt| matches!(stmt, Statement::Assign(_, Rvalue::BinaryOp(_, _, _))));
     let has_loop = mir.functions.iter().any(|f| {
         f.blocks
             .iter()
@@ -124,7 +121,9 @@ fn constant_input_program_still_returns_the_same_answer() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(output.status.code(), Some(55), "unexpected run: {output:?}");
     assert!(
-        String::from_utf8_lossy(&output.stdout).trim_start().starts_with("55"),
+        String::from_utf8_lossy(&output.stdout)
+            .trim_start()
+            .starts_with("55"),
         "unexpected stdout: {}",
         String::from_utf8_lossy(&output.stdout)
     );

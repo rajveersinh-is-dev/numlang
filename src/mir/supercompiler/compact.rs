@@ -368,8 +368,7 @@ fn run_empty_branch_folding_pass(func: &mut MirFunction) -> usize {
         return 0;
     }
 
-    func.blocks
-        .retain(|b| !final_target.contains_key(&b.id));
+    func.blocks.retain(|b| !final_target.contains_key(&b.id));
     for block in &mut func.blocks {
         redirect_terminator_blocks(&mut block.terminator, &final_target);
     }
@@ -413,7 +412,9 @@ fn redirect_terminator_blocks(
         }
         Terminator::Force { cont, .. } => redirect_id(cont, redirect),
         Terminator::TypeGuard {
-            fast_path, deopt_stub, ..
+            fast_path,
+            deopt_stub,
+            ..
         } => {
             redirect_id(fast_path, redirect);
             redirect_id(deopt_stub, redirect);

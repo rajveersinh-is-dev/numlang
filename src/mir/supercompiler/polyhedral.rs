@@ -184,8 +184,9 @@ impl IterationDomain {
         let ineq_lower =
             Inequality::ge_zero(AffineExpr::variable(var).sub(&AffineExpr::constant(lower)));
         // i < upper => (upper - 1) - i >= 0
-        let ineq_upper =
-            Inequality::ge_zero(AffineExpr::constant(upper.wrapping_sub(1)).sub(&AffineExpr::variable(var)));
+        let ineq_upper = Inequality::ge_zero(
+            AffineExpr::constant(upper.wrapping_sub(1)).sub(&AffineExpr::variable(var)),
+        );
 
         IterationDomain {
             loop_var: var.to_string(),
@@ -207,7 +208,8 @@ impl IterationDomain {
 
     pub fn trip_count(&self) -> usize {
         if self.upper_bound > self.lower_bound && self.step > 0 {
-            ((self.upper_bound.wrapping_sub(self.lower_bound)) as usize).div_ceil(self.step as usize)
+            ((self.upper_bound.wrapping_sub(self.lower_bound)) as usize)
+                .div_ceil(self.step as usize)
         } else {
             0
         }

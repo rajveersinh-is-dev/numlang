@@ -387,10 +387,16 @@ fn test_smt_loop_unrolling_and_closed_form_equivalence() {
     let cert = match validator.verify() {
         Ok(cert) => cert,
         Err(ValidationError::SolverIncomplete { message, .. }) => {
-            eprintln!("SKIP (solver incomplete): unrolled loop vs closed form: {}", message);
+            eprintln!(
+                "SKIP (solver incomplete): unrolled loop vs closed form: {}",
+                message
+            );
             return;
         }
-        Err(e) => panic!("Unrolled loop must be bit-for-bit equivalent to closed form: {:?}", e),
+        Err(e) => panic!(
+            "Unrolled loop must be bit-for-bit equivalent to closed form: {:?}",
+            e
+        ),
     };
 
     assert!(cert.is_certified);
@@ -774,10 +780,16 @@ fn assert_formula_valid(formula: BoolFormula, label: &str) {
     match check_formula_validity(&formula) {
         ValidityResult::Valid => {}
         ValidityResult::Invalid(cex) => {
-            panic!("{}: expected valid formula, got counterexample {:?}", label, cex)
+            panic!(
+                "{}: expected valid formula, got counterexample {:?}",
+                label, cex
+            )
         }
         ValidityResult::Incomplete => {
-            panic!("{}: SMT solver exhausted its budget (no certificate issued)", label)
+            panic!(
+                "{}: SMT solver exhausted its budget (no certificate issued)",
+                label
+            )
         }
     }
 }
@@ -900,10 +912,7 @@ fn closed_form_residual_formula(degree: usize) -> String {
         1 => format!("{} + k", CLOSED_FORM_SEED),
         2 => format!("{} + k * (k - 1) / 2", CLOSED_FORM_SEED),
         3 => format!("{} + k * (k - 1) * (k - 2) / 3", CLOSED_FORM_SEED),
-        4 => format!(
-            "{} + k * (k - 1) * (k - 2) * (k - 3) / 4",
-            CLOSED_FORM_SEED
-        ),
+        4 => format!("{} + k * (k - 1) * (k - 2) * (k - 3) / 4", CLOSED_FORM_SEED),
         other => panic!("unsupported closed-form degree {}", other),
     }
 }
@@ -965,10 +974,7 @@ fn test_closed_form_wrong_divisor_mutants_rejected() {
     let degree4_orig = closed_form_original_source(4);
     let wrong_divisor4 = closed_form_residual_source(
         4,
-        &format!(
-            "{} + k * (k - 1) * (k - 2) * (k - 3) / 2",
-            CLOSED_FORM_SEED
-        ),
+        &format!("{} + k * (k - 1) * (k - 2) * (k - 3) / 2", CLOSED_FORM_SEED),
     );
     let orig_mir = get_mir(&degree4_orig);
     let res_mir = get_mir(&wrong_divisor4);
@@ -1022,10 +1028,7 @@ fn test_closed_form_wrong_divisor_mutants_rejected() {
 fn test_closed_form_wrong_linear_coefficient_rejected() {
     let orig_src = closed_form_original_source(1);
     // Original increments by 1; the mutant increments by 2.
-    let mutant_res = closed_form_residual_source(
-        1,
-        &format!("{} + 2 * k", CLOSED_FORM_SEED),
-    );
+    let mutant_res = closed_form_residual_source(1, &format!("{} + 2 * k", CLOSED_FORM_SEED));
     let orig_mir = get_mir(&orig_src);
     let res_mir = get_mir(&mutant_res);
     let orig_func = orig_mir
@@ -1284,8 +1287,7 @@ fn test_translation_validator_catches_extended_mutation_suite() {
             let mut found = None;
             for block in &mut mutant.blocks {
                 for stmt in &block.statements {
-                    if let Statement::Assign(dest, Rvalue::BinaryOp(BinaryOp::Add, lhs, rhs)) =
-                        stmt
+                    if let Statement::Assign(dest, Rvalue::BinaryOp(BinaryOp::Add, lhs, rhs)) = stmt
                     {
                         if dest.local == "i" && lhs.local == "i" {
                             found = Some(rhs.local.clone());
@@ -1337,9 +1339,11 @@ fn test_translation_validator_catches_extended_mutation_suite() {
     }
 
     assert_eq!(
-        caught + skipped_mutations, 7,
+        caught + skipped_mutations,
+        7,
         "Must account for all 7 new non-equivalent mutations (caught={}, skipped={})",
-        caught, skipped_mutations
+        caught,
+        skipped_mutations
     );
     println!(
         "TranslationValidator successfully caught the 7-mutation extended suite (total 17 with the original suite)."

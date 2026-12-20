@@ -241,7 +241,10 @@ fn force_sites(func: &MirFunction) -> HashMap<String, Vec<BasicBlockId>> {
     let mut sites: HashMap<String, Vec<BasicBlockId>> = HashMap::new();
     for block in &func.blocks {
         if let Terminator::Force { thunk, .. } = &block.terminator {
-            sites.entry(thunk.clone()).or_default().push(block.id.clone());
+            sites
+                .entry(thunk.clone())
+                .or_default()
+                .push(block.id.clone());
         }
     }
     sites

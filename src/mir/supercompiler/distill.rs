@@ -562,7 +562,10 @@ impl<'a> DistillationEngine<'a> {
         program: &mut MirProgram,
         fold_constants: bool,
     ) -> SupercompilerStats {
-        dtrace!("distill_program ENTER: {} functions", program.functions.len());
+        dtrace!(
+            "distill_program ENTER: {} functions",
+            program.functions.len()
+        );
         let mut stats = SupercompilerStats::default();
 
         // LAZY-04: Stream fusion for producer-consumer thunk chains and loops
@@ -618,7 +621,11 @@ impl<'a> DistillationEngine<'a> {
                 let structural_ctx = build_fused_context(&candidate, program);
                 dtrace!(
                     "  build_fused_context = {}",
-                    if structural_ctx.is_some() { "Some" } else { "None" }
+                    if structural_ctx.is_some() {
+                        "Some"
+                    } else {
+                        "None"
+                    }
                 );
                 let specialize_in_place = match &structural_ctx {
                     Some(ctx) => ctx.specialize_caller,
@@ -635,7 +642,12 @@ impl<'a> DistillationEngine<'a> {
                 {
                     let profitable =
                         is_distillation_profitable(&candidate, &synthesized_fn, program);
-                    dtrace!("  synthesized={} profitable={} target={}", synthesized_fn.name, profitable, target_name);
+                    dtrace!(
+                        "  synthesized={} profitable={} target={}",
+                        synthesized_fn.name,
+                        profitable,
+                        target_name
+                    );
                     if profitable {
                         stats.nodes_explored += global_tree.nodes.len();
                         stats.knots_tied += global_tree.stats.knots_tied;
@@ -761,7 +773,10 @@ fn find_composition_candidates(program: &MirProgram) -> Vec<CompositionCandidate
         }
     }
 
-    dtrace!("find_composition_candidates: {} candidates", candidates.len());
+    dtrace!(
+        "find_composition_candidates: {} candidates",
+        candidates.len()
+    );
     candidates
 }
 
@@ -1148,11 +1163,8 @@ fn extract_proc_summary(func: &MirFunction, arg_symbols: &[GlobalTerm]) -> Optio
     if func.blocks.is_empty() || arg_symbols.len() != func.params.len() {
         return None;
     }
-    let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut env: HashMap<String, GlobalTerm> = HashMap::new();
     for ((pname, _), sym) in func.params.iter().zip(arg_symbols.iter()) {
         env.insert(pname.clone(), sym.clone());
@@ -1428,7 +1440,11 @@ fn tie_knots(
     };
     if let GlobalTerm::Call { func, args } = &term {
         if func == &candidate.f_func && candidate.f_arg_idx < args.len() {
-            if let GlobalTerm::Call { func: gfunc, args: gargs } = &args[candidate.f_arg_idx] {
+            if let GlobalTerm::Call {
+                func: gfunc,
+                args: gargs,
+            } = &args[candidate.f_arg_idx]
+            {
                 if gfunc == &candidate.g_func {
                     let mut fused_args = gargs.clone();
                     for (i, a) in args.iter().enumerate() {
@@ -1476,8 +1492,7 @@ fn infer_term_type(
                     return infer_term_type(field, type_env, program, return_ty_overrides);
                 }
             }
-            if let Type::Enum(name) =
-                infer_term_type(base, type_env, program, return_ty_overrides)
+            if let Type::Enum(name) = infer_term_type(base, type_env, program, return_ty_overrides)
             {
                 if let Some(e) = program.enums.iter().find(|e| e.name == name) {
                     for v in &e.variants {
@@ -1532,21 +1547,12 @@ impl<'a> TermEmitter<'a> {
     }
 
     fn emit(&mut self, term: &GlobalTerm) -> Place {
-        let ty = infer_term_type(
-            term,
-            self.type_env,
-            self.program,
-            self.return_ty_overrides,
-        );
+        let ty = infer_term_type(term, self.type_env, self.program, self.return_ty_overrides);
         match term {
-            GlobalTerm::Var(v) => self
-                .param_places
-                .get(v)
-                .cloned()
-                .unwrap_or_else(|| Place {
-                    local: v.clone(),
-                    projections: vec![],
-                }),
+            GlobalTerm::Var(v) => self.param_places.get(v).cloned().unwrap_or_else(|| Place {
+                local: v.clone(),
+                projections: vec![],
+            }),
             GlobalTerm::Constant(c) => {
                 let d = self.fresh(ty);
                 self.stmts.push(Statement::Assign(
@@ -1604,10 +1610,8 @@ impl<'a> TermEmitter<'a> {
                 let lp = self.emit(l);
                 let rp = self.emit(r);
                 let d = self.fresh(ty);
-                self.stmts.push(Statement::Assign(
-                    d.clone(),
-                    Rvalue::BinaryOp(*op, lp, rp),
-                ));
+                self.stmts
+                    .push(Statement::Assign(d.clone(), Rvalue::BinaryOp(*op, lp, rp)));
                 d
             }
             GlobalTerm::Constructor {
@@ -1649,7 +1653,10 @@ fn synthesize_structural(
     ctx: &FusedContext,
 ) -> Option<(MirFunction, GlobalProcessTree)> {
     let producer = extract_proc_summary(
-        program.functions.iter().find(|f| f.name == candidate.g_func)?,
+        program
+            .functions
+            .iter()
+            .find(|f| f.name == candidate.g_func)?,
         &ctx.producer_args,
     )?;
     dtrace!(
@@ -1658,7 +1665,10 @@ fn synthesize_structural(
         producer.scrutinee
     );
     let consumer = extract_proc_summary(
-        program.functions.iter().find(|f| f.name == candidate.f_func)?,
+        program
+            .functions
+            .iter()
+            .find(|f| f.name == candidate.f_func)?,
         &ctx.consumer_args,
     )?;
     dtrace!(
@@ -2015,7 +2025,6 @@ fn synthesize_distilled_function(
     None
 }
 
-
 // ============================================================================
 // 7b. Inlined-composition distillation (benchmark-shaped pipelines)
 // ============================================================================
@@ -2098,10 +2107,7 @@ fn discriminator_source(block: &MirBasicBlock) -> Option<String> {
     }
 }
 
-fn collect_switch_paths(
-    func: &MirFunction,
-    head: usize,
-) -> Option<ArmPaths> {
+fn collect_switch_paths(func: &MirFunction, head: usize) -> Option<ArmPaths> {
     let targets = match &func.blocks[head].terminator {
         Terminator::Switch { targets, .. } => targets.clone(),
         _ => return None,
@@ -2120,20 +2126,14 @@ fn arm_dest_locals(func: &MirFunction, path: &[usize]) -> HashSet<String> {
         for Statement::Assign(dest, _) in &func.blocks[idx].statements {
             set.insert(dest.local.clone());
         }
-        if let Terminator::Return {
-            value: Some(place),
-        } = &func.blocks[idx].terminator
-        {
+        if let Terminator::Return { value: Some(place) } = &func.blocks[idx].terminator {
             set.insert(place.local.clone());
         }
     }
     set
 }
 
-fn arm_common_dests(
-    func: &MirFunction,
-    paths: &ArmPaths,
-) -> HashSet<String> {
+fn arm_common_dests(func: &MirFunction, paths: &ArmPaths) -> HashSet<String> {
     let mut iter = paths.iter();
     let first = match iter.next() {
         Some(p) => arm_dest_locals(func, &p.1),
@@ -2167,9 +2167,7 @@ fn interpret_arm_to_local(
         }
         match &block.terminator {
             Terminator::Branch { target } => cur = target.clone(),
-            Terminator::Return { value } => {
-                return value.as_ref().map(|p| read_place_term(p, env))
-            }
+            Terminator::Return { value } => return value.as_ref().map(|p| read_place_term(p, env)),
             _ => return None,
         }
         steps += 1;
@@ -2303,7 +2301,11 @@ fn try_distill_inlined_in_caller(
                 None => continue,
             };
             let producer_result = resolve_one_alias(caller, &discr1, h1);
-            dtrace!("    consumer discr {} aliases to {}", discr1, producer_result);
+            dtrace!(
+                "    consumer discr {} aliases to {}",
+                discr1,
+                producer_result
+            );
             if !common0.contains(&producer_result) {
                 continue;
             }
@@ -2327,10 +2329,7 @@ fn try_distill_inlined_in_caller(
                 continue;
             }
             let continuation = paths1[0].2.clone();
-            if paths1
-                .iter()
-                .any(|(_, _, join)| join != &continuation)
-            {
+            if paths1.iter().any(|(_, _, join)| join != &continuation) {
                 dtrace!("    REJECT: consumer arms join at different blocks");
                 continue;
             }
@@ -2349,12 +2348,7 @@ fn try_distill_inlined_in_caller(
             for (tag, path, _join) in &paths0 {
                 let mut arm_env = env.clone();
                 let start = &caller.blocks[path[0]].id;
-                let body = match interpret_arm_to_local(
-                    &mut arm_env,
-                    start,
-                    &block_map,
-                    &discr1,
-                ) {
+                let body = match interpret_arm_to_local(&mut arm_env, start, &block_map, &discr1) {
                     Some(b) => b,
                     None => {
                         dtrace!("  inlined: cannot interpret producer arm tag {}", tag);
@@ -2372,8 +2366,14 @@ fn try_distill_inlined_in_caller(
             }
 
             let mut consumer_env = env.clone();
-            consumer_env.insert(producer_result.clone(), GlobalTerm::Var(DISTILL_ARG_HOLE.to_string()));
-            consumer_env.insert(discr1.clone(), GlobalTerm::Var(DISTILL_ARG_HOLE.to_string()));
+            consumer_env.insert(
+                producer_result.clone(),
+                GlobalTerm::Var(DISTILL_ARG_HOLE.to_string()),
+            );
+            consumer_env.insert(
+                discr1.clone(),
+                GlobalTerm::Var(DISTILL_ARG_HOLE.to_string()),
+            );
             let mut consumer_branches = Vec::new();
             for (tag, path, _join) in &paths1 {
                 let arm_env = consumer_env.clone();
@@ -2382,12 +2382,9 @@ fn try_distill_inlined_in_caller(
                 let body = {
                     let mut found = None;
                     for r in &common1 {
-                        if let Some(b) = interpret_arm_to_local(
-                            &mut arm_env.clone(),
-                            start,
-                            &block_map,
-                            r,
-                        ) {
+                        if let Some(b) =
+                            interpret_arm_to_local(&mut arm_env.clone(), start, &block_map, r)
+                        {
                             found = Some((r.clone(), b));
                             break;
                         }
@@ -2415,7 +2412,10 @@ fn try_distill_inlined_in_caller(
             // to the caller-level variable so the residual references a parameter.
             let scrut_var = resolve_caller_local(caller, &discr0);
             let scrut_term = GlobalTerm::Var(scrut_var.clone());
-            for b in producer_branches.iter_mut().chain(consumer_branches.iter_mut()) {
+            for b in producer_branches
+                .iter_mut()
+                .chain(consumer_branches.iter_mut())
+            {
                 b.body = substitute_var(&b.body, &discr0, &scrut_term);
             }
 
@@ -2458,8 +2458,7 @@ fn try_distill_inlined_in_caller(
                 None => continue,
             };
             let g_call = match find_call_term(&prod_rec, &|func, args| {
-                fn_names.contains(func)
-                    && args.iter().any(|a| is_direct_payload_of(a, &scrut_var))
+                fn_names.contains(func) && args.iter().any(|a| is_direct_payload_of(a, &scrut_var))
             }) {
                 Some(c) => c,
                 None => {
@@ -2469,7 +2468,9 @@ fn try_distill_inlined_in_caller(
             };
             let f_call = match find_call_term(&cons_rec, &|func, args| {
                 fn_names.contains(func)
-                    && args.iter().any(|a| is_direct_payload_of(a, DISTILL_ARG_HOLE))
+                    && args
+                        .iter()
+                        .any(|a| is_direct_payload_of(a, DISTILL_ARG_HOLE))
             }) {
                 Some(c) => c,
                 None => {
@@ -2601,7 +2602,11 @@ fn try_distill_inlined_in_caller(
                 (Some(inv), _) => inv,
                 (None, Some(f)) => f,
                 (None, None) => {
-                    dtrace!("  inlined: synthesis failed at {} -> {}", g_call.0, f_call.0);
+                    dtrace!(
+                        "  inlined: synthesis failed at {} -> {}",
+                        g_call.0,
+                        f_call.0
+                    );
                     continue;
                 }
             };
@@ -2625,7 +2630,10 @@ fn try_distill_inlined_in_caller(
                 InlinedRewrite {
                     caller_idx: ci,
                     head_idx: h0,
-                    arm_idxs: paths0.iter().flat_map(|(_, p, _)| p.iter().copied()).collect(),
+                    arm_idxs: paths0
+                        .iter()
+                        .flat_map(|(_, p, _)| p.iter().copied())
+                        .collect(),
                     consumer_head_idx: h1,
                     consumer_arm_idxs: paths1
                         .iter()
@@ -2635,12 +2643,7 @@ fn try_distill_inlined_in_caller(
                     discriminator_idx: caller.blocks[h0]
                         .statements
                         .iter()
-                        .position(|s| {
-                            matches!(
-                                s,
-                                Statement::Assign(_, Rvalue::Discriminant(_))
-                            )
-                        })
+                        .position(|s| matches!(s, Statement::Assign(_, Rvalue::Discriminant(_))))
                         .unwrap_or(caller.blocks[h0].statements.len()),
                     fused_name: spec_name,
                     fused_args: cores,
@@ -2652,26 +2655,42 @@ fn try_distill_inlined_in_caller(
     None
 }
 
-
 /// Structural equality of terms ignoring constructor tag names (the evaluator
 /// reconstructs them from the enum definition, the sample uses placeholders).
 fn same_constructor_shape(a: &GlobalTerm, b: &GlobalTerm) -> bool {
     match (a, b) {
         (
-            GlobalTerm::Constructor { tag: t1, fields: f1, .. },
-            GlobalTerm::Constructor { tag: t2, fields: f2, .. },
-        ) => t1 == t2 && f1.len() == f2.len() && f1.iter().zip(f2).all(|(x, y)| same_constructor_shape(x, y)),
-        (GlobalTerm::Alloc(x), GlobalTerm::Alloc(y)) | (GlobalTerm::Load(x), GlobalTerm::Load(y)) => {
-            same_constructor_shape(x, y)
+            GlobalTerm::Constructor {
+                tag: t1,
+                fields: f1,
+                ..
+            },
+            GlobalTerm::Constructor {
+                tag: t2,
+                fields: f2,
+                ..
+            },
+        ) => {
+            t1 == t2
+                && f1.len() == f2.len()
+                && f1.iter().zip(f2).all(|(x, y)| same_constructor_shape(x, y))
         }
+        (GlobalTerm::Alloc(x), GlobalTerm::Alloc(y))
+        | (GlobalTerm::Load(x), GlobalTerm::Load(y)) => same_constructor_shape(x, y),
         (GlobalTerm::Var(x), GlobalTerm::Var(y)) => x == y,
         (GlobalTerm::Constant(x), GlobalTerm::Constant(y)) => x == y,
         (GlobalTerm::BinaryOp(o1, l1, r1), GlobalTerm::BinaryOp(o2, l2, r2)) => {
             o1 == o2 && same_constructor_shape(l1, l2) && same_constructor_shape(r1, r2)
         }
         (
-            GlobalTerm::Payload { base: b1, index: i1 },
-            GlobalTerm::Payload { base: b2, index: i2 },
+            GlobalTerm::Payload {
+                base: b1,
+                index: i1,
+            },
+            GlobalTerm::Payload {
+                base: b2,
+                index: i2,
+            },
         ) => i1 == i2 && same_constructor_shape(b1, b2),
         _ => false,
     }
@@ -2680,7 +2699,12 @@ fn same_constructor_shape(a: &GlobalTerm, b: &GlobalTerm) -> bool {
 fn reduce_calls_in_term(term: GlobalTerm, program: &MirProgram, budget: usize) -> GlobalTerm {
     match term {
         GlobalTerm::Call { .. } => symbolic_eval(term, program, budget),
-        GlobalTerm::Constructor { enum_name, variant_name, tag, fields } => GlobalTerm::Constructor {
+        GlobalTerm::Constructor {
+            enum_name,
+            variant_name,
+            tag,
+            fields,
+        } => GlobalTerm::Constructor {
             enum_name,
             variant_name,
             tag,
@@ -2705,7 +2729,11 @@ fn reduce_calls_in_term(term: GlobalTerm, program: &MirProgram, budget: usize) -
             Box::new(reduce_calls_in_term(*r, program, budget.saturating_sub(1))),
         ),
         GlobalTerm::Payload { base, index } => GlobalTerm::Payload {
-            base: Box::new(reduce_calls_in_term(*base, program, budget.saturating_sub(1))),
+            base: Box::new(reduce_calls_in_term(
+                *base,
+                program,
+                budget.saturating_sub(1),
+            )),
             index,
         },
         other => other,
@@ -2999,8 +3027,7 @@ fn resolve_caller_local(caller: &MirFunction, local: &str) -> String {
         for Statement::Assign(dest, rv) in &b.statements {
             if dest.local == *local {
                 if let Rvalue::Use(p) = rv {
-                    if p.projections.is_empty()
-                        && caller.params.iter().any(|(n, _)| n == &p.local)
+                    if p.projections.is_empty() && caller.params.iter().any(|(n, _)| n == &p.local)
                     {
                         return p.local.clone();
                     }
@@ -3978,7 +4005,10 @@ enum AlgebraVal {
     /// interpreter evaluates array-initialising loops so that a pure, constant-
     /// bound computation over local arrays can be folded to its final state.
     Array(Vec<AlgebraVal>),
-    Constr { tag: usize, fields: Vec<AlgebraVal> },
+    Constr {
+        tag: usize,
+        fields: Vec<AlgebraVal>,
+    },
     Boxed(Box<AlgebraVal>),
     Opaque,
 }
@@ -4036,12 +4066,7 @@ impl AlgebraInterp {
         v
     }
 
-    fn eval_rv(
-        &mut self,
-        program: &MirProgram,
-        rv: &Rvalue,
-        env: &AlgebraEnv,
-    ) -> AlgebraVal {
+    fn eval_rv(&mut self, program: &MirProgram, rv: &Rvalue, env: &AlgebraEnv) -> AlgebraVal {
         match rv {
             Rvalue::Use(p) => self.read(p, env),
             Rvalue::Constant(lit) => match lit {
@@ -4100,11 +4125,10 @@ impl AlgebraInterp {
             },
             Rvalue::Call(callee, args) => {
                 let vals: Vec<AlgebraVal> = args.iter().map(|a| self.read(a, env)).collect();
-                self.call(program, callee, &vals).unwrap_or(AlgebraVal::Opaque)
+                self.call(program, callee, &vals)
+                    .unwrap_or(AlgebraVal::Opaque)
             }
-            Rvalue::EnumVariant {
-                tag, fields, ..
-            } => AlgebraVal::Constr {
+            Rvalue::EnumVariant { tag, fields, .. } => AlgebraVal::Constr {
                 tag: *tag,
                 fields: fields.iter().map(|f| self.read(f, env)).collect(),
             },
@@ -4140,11 +4164,8 @@ impl AlgebraInterp {
         env: &mut AlgebraEnv,
         stop: Option<&BasicBlockId>,
     ) -> Option<()> {
-        let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-            .blocks
-            .iter()
-            .map(|b| (b.id.clone(), b))
-            .collect();
+        let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+            func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
         let mut cur = start.clone();
         loop {
             if !self.tick() {
@@ -4232,11 +4253,8 @@ impl AlgebraInterp {
         env: &mut AlgebraEnv,
         max_block_visits: usize,
     ) -> Option<(BasicBlockId, HashSet<BasicBlockId>)> {
-        let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-            .blocks
-            .iter()
-            .map(|b| (b.id.clone(), b))
-            .collect();
+        let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+            func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
         let mut visited: HashSet<BasicBlockId> = HashSet::new();
         let mut block_visits: HashMap<BasicBlockId, usize> = HashMap::new();
         let mut cur = start.clone();
@@ -4338,7 +4356,10 @@ impl AlgebraInterp {
             env.set(p, v.clone());
         }
         self.run_blocks(program, func, &func.blocks[0].id, &mut env, None)?;
-        Some(env.remove("__algebra_return__").unwrap_or(AlgebraVal::Opaque))
+        Some(
+            env.remove("__algebra_return__")
+                .unwrap_or(AlgebraVal::Opaque),
+        )
     }
 }
 
@@ -4366,11 +4387,8 @@ fn algebra_successors(b: &MirBasicBlock) -> Vec<BasicBlockId> {
 /// the symbolic interpreter this ignores branch conditions, so it is a safe
 /// over-approximation: any block that can execute after `start` is included.
 fn algebra_reachable(func: &MirFunction, start: &BasicBlockId) -> HashSet<BasicBlockId> {
-    let map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut seen = HashSet::new();
     let mut stack = vec![start.clone()];
     while let Some(id) = stack.pop() {
@@ -4388,16 +4406,9 @@ fn algebra_reachable(func: &MirFunction, start: &BasicBlockId) -> HashSet<BasicB
     seen
 }
 
-fn algebra_reaches(
-    func: &MirFunction,
-    start: &BasicBlockId,
-    target: &BasicBlockId,
-) -> bool {
-    let map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+fn algebra_reaches(func: &MirFunction, start: &BasicBlockId, target: &BasicBlockId) -> bool {
+    let map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut stack = vec![start.clone()];
     let mut seen = HashSet::new();
     while let Some(id) = stack.pop() {
@@ -4528,11 +4539,8 @@ fn algebra_region_blocks(
     start: &BasicBlockId,
     join: &BasicBlockId,
 ) -> HashSet<usize> {
-    let map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut region = HashSet::new();
     let mut stack = vec![start.clone()];
     while let Some(id) = stack.pop() {
@@ -4627,12 +4635,11 @@ fn algebra_region_locals_escape(
             algebra_collect_rvalue_reads(rv, &mut reads);
         }
         match &block.terminator {
-            Terminator::BranchIf { condition, .. } | Terminator::Switch { value: condition, .. } => {
-                algebra_collect_reads(condition, &mut reads)
-            }
-            Terminator::Return {
-                value: Some(place),
-            } => algebra_collect_reads(place, &mut reads),
+            Terminator::BranchIf { condition, .. }
+            | Terminator::Switch {
+                value: condition, ..
+            } => algebra_collect_reads(condition, &mut reads),
+            Terminator::Return { value: Some(place) } => algebra_collect_reads(place, &mut reads),
             _ => {}
         }
         for r in reads {
@@ -4782,12 +4789,13 @@ fn try_algebraic_fold_in_caller(
             algebra_collect_rvalue_reads(rv, &mut read_in_join);
         }
         match &caller.blocks[join_idx].terminator {
-            Terminator::BranchIf { condition, .. } | Terminator::Switch { value: condition, .. } => {
-                algebra_collect_reads(condition, &mut read_in_join)
+            Terminator::BranchIf { condition, .. }
+            | Terminator::Switch {
+                value: condition, ..
+            } => algebra_collect_reads(condition, &mut read_in_join),
+            Terminator::Return { value: Some(place) } => {
+                algebra_collect_reads(place, &mut read_in_join)
             }
-            Terminator::Return {
-                value: Some(place),
-            } => algebra_collect_reads(place, &mut read_in_join),
             _ => {}
         }
         // The fold result must be defined by the region, not by the join block
@@ -4857,8 +4865,7 @@ fn apply_algebraic_rewrite(program: &mut MirProgram, rw: AlgebraRewrite) {
                 projections: vec![],
             },
             Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
-                rw.value,
-                result_ty,
+                rw.value, result_ty,
             )),
         )];
         block.terminator = Terminator::Branch {
@@ -4988,9 +4995,10 @@ fn analyze_constant_prefix(func: &MirFunction, program: &MirProgram) -> Option<C
             algebra_collect_rvalue_reads(rv, &mut suffix_reads);
         }
         match &block.terminator {
-            Terminator::BranchIf { condition, .. } | Terminator::Switch { value: condition, .. } => {
-                algebra_collect_reads(condition, &mut suffix_reads)
-            }
+            Terminator::BranchIf { condition, .. }
+            | Terminator::Switch {
+                value: condition, ..
+            } => algebra_collect_reads(condition, &mut suffix_reads),
             Terminator::Return { value: Some(place) } => {
                 algebra_collect_reads(place, &mut suffix_reads)
             }
@@ -5014,11 +5022,17 @@ fn analyze_constant_prefix(func: &MirFunction, program: &MirProgram) -> Option<C
         let val = env.get(name)?;
         match val {
             AlgebraVal::Int(v) => assignments.push(Statement::Assign(
-                Place { local: name.clone(), projections: vec![] },
+                Place {
+                    local: name.clone(),
+                    projections: vec![],
+                },
                 Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(*v, ty)),
             )),
             AlgebraVal::Bool(b) => assignments.push(Statement::Assign(
-                Place { local: name.clone(), projections: vec![] },
+                Place {
+                    local: name.clone(),
+                    projections: vec![],
+                },
                 Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Bool(*b)),
             )),
             AlgebraVal::Array(elems) => {
@@ -5037,7 +5051,10 @@ fn analyze_constant_prefix(func: &MirFunction, program: &MirProgram) -> Option<C
                         _ => return None,
                     };
                     assignments.push(Statement::Assign(
-                        Place { local: idx_name.clone(), projections: vec![] },
+                        Place {
+                            local: idx_name.clone(),
+                            projections: vec![],
+                        },
                         Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
                             i as i64,
                             Type::I64,
@@ -5051,7 +5068,10 @@ fn analyze_constant_prefix(func: &MirFunction, program: &MirProgram) -> Option<C
                                 projections: vec![],
                             }))],
                         },
-                        Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(v, Type::I64)),
+                        Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
+                            v,
+                            Type::I64,
+                        )),
                     ));
                 }
             }
@@ -5068,10 +5088,7 @@ fn analyze_constant_prefix(func: &MirFunction, program: &MirProgram) -> Option<C
 }
 
 /// Program-level entry point for constant-computation-prefix folding.
-pub fn fold_constant_computation_prefix(
-    program: &mut MirProgram,
-    stats: &mut SupercompilerStats,
-) {
+pub fn fold_constant_computation_prefix(program: &mut MirProgram, stats: &mut SupercompilerStats) {
     for fi in 0..program.functions.len() {
         let started = std::time::Instant::now();
         let analyzed = analyze_constant_prefix(&program.functions[fi], program);
@@ -5183,12 +5200,12 @@ fn fold_constant_pure_calls(program: &mut MirProgram, stats: &mut SupercompilerS
             let func = &mut program.functions[fi];
             let dest_ty = local_type(func, &_dest);
             let rval = match val {
-                AlgebraVal::Int(v) => Rvalue::Constant(
-                    crate::typecheck::typed_ast::TypedLiteral::Int(v, dest_ty),
-                ),
-                AlgebraVal::Bool(b) => Rvalue::Constant(
-                    crate::typecheck::typed_ast::TypedLiteral::Bool(b),
-                ),
+                AlgebraVal::Int(v) => {
+                    Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(v, dest_ty))
+                }
+                AlgebraVal::Bool(b) => {
+                    Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Bool(b))
+                }
                 _ => continue,
             };
             let Statement::Assign(dest, slot) = &mut func.blocks[bi].statements[si];
@@ -5225,12 +5242,8 @@ fn collect_constant_locals(func: &MirFunction) -> HashMap<String, AlgebraVal> {
                     && def_count.get(&dest.local).copied().unwrap_or(0) == 1
                 {
                     let v = match lit {
-                        crate::typecheck::typed_ast::TypedLiteral::Int(v, _) => {
-                            AlgebraVal::Int(*v)
-                        }
-                        crate::typecheck::typed_ast::TypedLiteral::Bool(b) => {
-                            AlgebraVal::Bool(*b)
-                        }
+                        crate::typecheck::typed_ast::TypedLiteral::Int(v, _) => AlgebraVal::Int(*v),
+                        crate::typecheck::typed_ast::TypedLiteral::Bool(b) => AlgebraVal::Bool(*b),
                         _ => continue,
                     };
                     env.insert(dest.local.clone(), v);
@@ -5263,10 +5276,7 @@ fn collect_constant_locals(func: &MirFunction) -> HashMap<String, AlgebraVal> {
     env
 }
 
-fn resolve_constant_place(
-    p: &Place,
-    env: &HashMap<String, AlgebraVal>,
-) -> Option<AlgebraVal> {
+fn resolve_constant_place(p: &Place, env: &HashMap<String, AlgebraVal>) -> Option<AlgebraVal> {
     if !p.projections.is_empty() {
         return None;
     }
@@ -5388,11 +5398,8 @@ fn acc_derive_envs(
     stop: &BasicBlockId,
     max_steps: usize,
 ) -> Option<Vec<AccEnv>> {
-    let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut work: VecDeque<(BasicBlockId, AccEnv)> = VecDeque::new();
     work.push_back((func.blocks.first()?.id.clone(), HashMap::new()));
     let mut results = Vec::new();
@@ -5621,9 +5628,7 @@ fn acc_is_pure_scalar(rv: &Rvalue) -> bool {
 
 fn acc_rv_places<'a>(rv: &'a Rvalue, out: &mut Vec<&'a Place>) {
     match rv {
-        Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Load(p) | Rvalue::Alloc(p) => {
-            out.push(p)
-        }
+        Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Load(p) | Rvalue::Alloc(p) => out.push(p),
         Rvalue::BinaryOp(_, a, b) => {
             out.push(a);
             out.push(b);
@@ -5655,7 +5660,12 @@ fn acc_term_places<'a>(t: &'a Terminator, out: &mut Vec<&'a Place>) {
 
 /// Returns true when no local defined inside the loop is observed outside it
 /// (apart from the accumulator itself, which is intentionally rewritten).
-fn acc_loop_locals_are_private(func: &MirFunction, h: &MirBasicBlock, b: &MirBasicBlock, acc: &str) -> bool {
+fn acc_loop_locals_are_private(
+    func: &MirFunction,
+    h: &MirBasicBlock,
+    b: &MirBasicBlock,
+    acc: &str,
+) -> bool {
     let defined: HashSet<String> = h
         .statements
         .iter()
@@ -5704,11 +5714,8 @@ struct AccLoopPlan {
 }
 
 fn acc_find_loop(func: &MirFunction) -> Option<AccLoopPlan> {
-    let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut preds: HashMap<BasicBlockId, Vec<BasicBlockId>> = HashMap::new();
     for b in &func.blocks {
         for succ in b.terminator.successors() {
@@ -5865,9 +5872,13 @@ fn acc_find_loop(func: &MirFunction) -> Option<AccLoopPlan> {
                 let Some(AccConst::Int(m)) = acc_resolve_in_block_all(mod_p, &bdefs, &envs) else {
                     continue;
                 };
-                let Some(AccConst::Int(s0)) =
-                    acc_resolve_const(&Place { local: acc_name.clone(), projections: vec![] }, &envs)
-                else {
+                let Some(AccConst::Int(s0)) = acc_resolve_const(
+                    &Place {
+                        local: acc_name.clone(),
+                        projections: vec![],
+                    },
+                    &envs,
+                ) else {
                     continue;
                 };
                 if !(0 < c && c < m && m <= i32::MAX as i64 && 0 <= s0 && s0 < m) {
@@ -5902,7 +5913,9 @@ fn acc_fresh_local(func: &MirFunction, base: &str) -> String {
         .iter()
         .map(|d| d.name.clone())
         .chain(func.blocks.iter().flat_map(|b| {
-            b.statements.iter().map(|Statement::Assign(d, _)| d.local.clone())
+            b.statements
+                .iter()
+                .map(|Statement::Assign(d, _)| d.local.clone())
         }))
         .collect();
     let mut name = base.to_string();
@@ -5933,68 +5946,148 @@ fn acc_apply_plan(func: &mut MirFunction, plan: &AccLoopPlan) {
     let final_v = fresh("__cfa_final");
 
     let int = |v: i64| Rvalue::Constant(TypedLiteral::Int(v, Type::I64));
-    let use_ = |name: &str| Rvalue::Use(Place { local: name.to_string(), projections: vec![] });
+    let use_ = |name: &str| {
+        Rvalue::Use(Place {
+            local: name.to_string(),
+            projections: vec![],
+        })
+    };
     let bin = |op: BinaryOp, a: &str, b: &str| {
         Rvalue::BinaryOp(
             op,
-            Place { local: a.to_string(), projections: vec![] },
-            Place { local: b.to_string(), projections: vec![] },
+            Place {
+                local: a.to_string(),
+                projections: vec![],
+            },
+            Place {
+                local: b.to_string(),
+                projections: vec![],
+            },
         )
     };
 
     let mut stmts = vec![
-        Statement::Assign(Place { local: zero.clone(), projections: vec![] }, int(0)),
-        Statement::Assign(Place { local: one.clone(), projections: vec![] }, int(1)),
-        Statement::Assign(Place { local: m_local.clone(), projections: vec![] }, int(plan.modulus)),
-        Statement::Assign(Place { local: c_local.clone(), projections: vec![] }, int(plan.addend)),
-        Statement::Assign(Place { local: s0_local.clone(), projections: vec![] }, int(plan.initial)),
+        Statement::Assign(
+            Place {
+                local: zero.clone(),
+                projections: vec![],
+            },
+            int(0),
+        ),
+        Statement::Assign(
+            Place {
+                local: one.clone(),
+                projections: vec![],
+            },
+            int(1),
+        ),
+        Statement::Assign(
+            Place {
+                local: m_local.clone(),
+                projections: vec![],
+            },
+            int(plan.modulus),
+        ),
+        Statement::Assign(
+            Place {
+                local: c_local.clone(),
+                projections: vec![],
+            },
+            int(plan.addend),
+        ),
+        Statement::Assign(
+            Place {
+                local: s0_local.clone(),
+                projections: vec![],
+            },
+            int(plan.initial),
+        ),
     ];
 
     if plan.inclusive {
         stmts.push(Statement::Assign(
-            Place { local: n_raw.clone(), projections: vec![] },
+            Place {
+                local: n_raw.clone(),
+                projections: vec![],
+            },
             bin(BinaryOp::Add, &plan.limit.local, &one),
         ));
     } else {
         stmts.push(Statement::Assign(
-            Place { local: n_raw.clone(), projections: vec![] },
+            Place {
+                local: n_raw.clone(),
+                projections: vec![],
+            },
             Rvalue::Use(plan.limit.clone()),
         ));
     }
     stmts.push(Statement::Assign(
-        Place { local: n_pos.clone(), projections: vec![] },
+        Place {
+            local: n_pos.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Gt, &n_raw, &zero),
     ));
     stmts.push(Statement::Assign(
-        Place { local: n.clone(), projections: vec![] },
+        Place {
+            local: n.clone(),
+            projections: vec![],
+        },
         Rvalue::Select(
-            Place { local: n_pos.clone(), projections: vec![] },
-            Place { local: n_raw.clone(), projections: vec![] },
-            Place { local: zero.clone(), projections: vec![] },
+            Place {
+                local: n_pos.clone(),
+                projections: vec![],
+            },
+            Place {
+                local: n_raw.clone(),
+                projections: vec![],
+            },
+            Place {
+                local: zero.clone(),
+                projections: vec![],
+            },
         ),
     ));
     stmts.push(Statement::Assign(
-        Place { local: n_mod.clone(), projections: vec![] },
+        Place {
+            local: n_mod.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Mod, &n, &m_local),
     ));
     stmts.push(Statement::Assign(
-        Place { local: prod.clone(), projections: vec![] },
+        Place {
+            local: prod.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Mul, &n_mod, &c_local),
     ));
     stmts.push(Statement::Assign(
-        Place { local: prod_mod.clone(), projections: vec![] },
+        Place {
+            local: prod_mod.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Mod, &prod, &m_local),
     ));
     stmts.push(Statement::Assign(
-        Place { local: shifted.clone(), projections: vec![] },
+        Place {
+            local: shifted.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Add, &s0_local, &prod_mod),
     ));
     stmts.push(Statement::Assign(
-        Place { local: final_v.clone(), projections: vec![] },
+        Place {
+            local: final_v.clone(),
+            projections: vec![],
+        },
         bin(BinaryOp::Mod, &shifted, &m_local),
     ));
     stmts.push(Statement::Assign(
-        Place { local: plan.acc.clone(), projections: vec![] },
+        Place {
+            local: plan.acc.clone(),
+            projections: vec![],
+        },
         use_(&final_v),
     ));
 
@@ -6011,9 +6104,12 @@ fn acc_apply_plan(func: &mut MirFunction, plan: &AccLoopPlan) {
 
     if let Some(init) = func.blocks.iter_mut().find(|b| b.id == plan.init) {
         init.statements.extend(stmts);
-        init.terminator = Terminator::Branch { target: plan.exit.clone() };
+        init.terminator = Terminator::Branch {
+            target: plan.exit.clone(),
+        };
     }
-    func.blocks.retain(|b| b.id != plan.header && b.id != plan.body);
+    func.blocks
+        .retain(|b| b.id != plan.header && b.id != plan.body);
     func.is_distilled = true;
 }
 
@@ -6067,7 +6163,11 @@ pub fn collapse_modular_accumulators_with_const_eval(
     // MIR `Pow(K, e)` terms, optionally followed by `% M`.  Finish the collapse
     // for both constant and runtime exponents (see section 11 below).
     collapsed
-        + if fold_constants { fold_constant_powers(program) } else { 0 }
+        + if fold_constants {
+            fold_constant_powers(program)
+        } else {
+            0
+        }
         + collapse_runtime_powers(program)
         + eliminate_dead_input_reads(program)
 }
@@ -6131,8 +6231,7 @@ fn pow_scalar_defs(func: &MirFunction) -> HashMap<String, Rvalue> {
     let mut multi: HashSet<String> = HashSet::new();
     for block in &func.blocks {
         for Statement::Assign(dest, rv) in &block.statements {
-            if dest.projections.is_empty()
-                && defs.insert(dest.local.clone(), rv.clone()).is_some()
+            if dest.projections.is_empty() && defs.insert(dest.local.clone(), rv.clone()).is_some()
             {
                 multi.insert(dest.local.clone());
             }
@@ -6320,7 +6419,10 @@ fn gp_count_uses(func: &MirFunction, local: &str) -> usize {
     }
     fn mark_rv(rv: &Rvalue, local: &str, n: &mut usize) {
         match rv {
-            Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Load(p) | Rvalue::Alloc(p)
+            Rvalue::Use(p)
+            | Rvalue::UnaryOp(_, p)
+            | Rvalue::Load(p)
+            | Rvalue::Alloc(p)
             | Rvalue::Discriminant(p) => mark(p, local, n),
             Rvalue::BinaryOp(_, a, b) => {
                 mark(a, local, n);
@@ -6457,9 +6559,7 @@ fn gp_emit_collapse(
     let result = fresh("__rgp_result");
 
     let int = |v: i64| Rvalue::Constant(TypedLiteral::Int(v, Type::I64));
-    let bin = |op: BinaryOp, a: &str, b: &str| {
-        Rvalue::BinaryOp(op, gp_place(a), gp_place(b))
-    };
+    let bin = |op: BinaryOp, a: &str, b: &str| Rvalue::BinaryOp(op, gp_place(a), gp_place(b));
     let threshold = (modulus_bits + k - 1) / k; // ceil(bits / k), bits >= 1
 
     let stmts = vec![
@@ -6479,10 +6579,7 @@ fn gp_emit_collapse(
             gp_place(&e_clamped),
             Rvalue::Select(gp_place(&c_le), gp_place(&zero), exp.clone()),
         ),
-        Statement::Assign(
-            gp_place(&shift),
-            bin(BinaryOp::Mul, &e_clamped, &k_local),
-        ),
+        Statement::Assign(gp_place(&shift), bin(BinaryOp::Mul, &e_clamped, &k_local)),
         Statement::Assign(gp_place(&pw), bin(BinaryOp::Shl, &one, &shift)),
         Statement::Assign(
             gp_place(&reduced),
@@ -6496,17 +6593,7 @@ fn gp_emit_collapse(
     ];
 
     for name in [
-        zero,
-        one,
-        k_local,
-        t_local,
-        c_le,
-        c_sat,
-        e_clamped,
-        shift,
-        pw,
-        reduced,
-        result,
+        zero, one, k_local, t_local, c_le, c_sat, e_clamped, shift, pw, reduced, result,
     ] {
         func.locals.push(MirLocalDecl {
             name,
@@ -6668,7 +6755,10 @@ fn dead_read_mark_dest_indices(p: &Place, out: &mut HashSet<String>) {
 
 fn dead_read_mine_rv(rv: &Rvalue, out: &mut HashSet<String>) {
     match rv {
-        Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Load(p) | Rvalue::Alloc(p)
+        Rvalue::Use(p)
+        | Rvalue::UnaryOp(_, p)
+        | Rvalue::Load(p)
+        | Rvalue::Alloc(p)
         | Rvalue::Discriminant(p) => dead_read_mark_place(p, out),
         Rvalue::BinaryOp(_, a, b) => {
             dead_read_mark_place(a, out);
@@ -6926,7 +7016,10 @@ fn rm_is_pure_call(program: &MirProgram, name: &str, active: &mut HashSet<String
                         return false;
                     }
                 }
-                Rvalue::Use(p) | Rvalue::UnaryOp(_, p) | Rvalue::Load(p) | Rvalue::Alloc(p)
+                Rvalue::Use(p)
+                | Rvalue::UnaryOp(_, p)
+                | Rvalue::Load(p)
+                | Rvalue::Alloc(p)
                 | Rvalue::Discriminant(p) => {
                     if !p.projections.is_empty() {
                         return false;
@@ -7067,9 +7160,10 @@ fn rm_is_unit_increment(iv: &str, defs: &HashMap<String, &Rvalue>) -> bool {
                     }
                     match defs.get(&step.local) {
                         Some(Rvalue::Use(next)) => step = next.clone(),
-                        Some(Rvalue::Constant(
-                            crate::typecheck::typed_ast::TypedLiteral::Int(1, _),
-                        )) => return true,
+                        Some(Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
+                            1,
+                            _,
+                        ))) => return true,
                         _ => return false,
                     }
                 }
@@ -7082,11 +7176,8 @@ fn rm_is_unit_increment(iv: &str, defs: &HashMap<String, &Rvalue>) -> bool {
 }
 
 fn rm_find_loop(program: &MirProgram, func: &MirFunction) -> Option<RmLoopPlan> {
-    let block_map: HashMap<BasicBlockId, &MirBasicBlock> = func
-        .blocks
-        .iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
+    let block_map: HashMap<BasicBlockId, &MirBasicBlock> =
+        func.blocks.iter().map(|b| (b.id.clone(), b)).collect();
     let mut preds: HashMap<BasicBlockId, Vec<BasicBlockId>> = HashMap::new();
     for b in &func.blocks {
         for succ in b.terminator.successors() {
@@ -7372,7 +7463,10 @@ fn rm_apply_plan(func: &mut MirFunction, plan: &RmLoopPlan) {
             arg_names.iter().map(|a| place(a)).collect(),
         ),
     ));
-    stmts.push(Statement::Assign(place(&prod), bin(BinaryOp::Mul, &n_mod, &c)));
+    stmts.push(Statement::Assign(
+        place(&prod),
+        bin(BinaryOp::Mul, &n_mod, &c),
+    ));
     stmts.push(Statement::Assign(
         place(&prod_mod),
         bin(BinaryOp::Mod, &prod, &m),
@@ -7390,19 +7484,9 @@ fn rm_apply_plan(func: &mut MirFunction, plan: &RmLoopPlan) {
         Rvalue::Use(place(&final_v)),
     ));
 
-    for name in [
-        m,
-        s0,
-        n,
-        n_mod,
-        c,
-        prod,
-        prod_mod,
-        shifted,
-        final_v,
-    ]
-    .into_iter()
-    .chain(arg_names)
+    for name in [m, s0, n, n_mod, c, prod, prod_mod, shifted, final_v]
+        .into_iter()
+        .chain(arg_names)
     {
         func.locals.push(MirLocalDecl {
             name,
@@ -7418,9 +7502,7 @@ fn rm_apply_plan(func: &mut MirFunction, plan: &RmLoopPlan) {
         };
     }
     func.blocks.retain(|b| {
-        b.id != plan.header
-            && b.id != plan.body
-            && plan.latch.as_ref().is_none_or(|l| b.id != *l)
+        b.id != plan.header && b.id != plan.body && plan.latch.as_ref().is_none_or(|l| b.id != *l)
     });
     func.is_distilled = true;
 }
@@ -7788,9 +7870,7 @@ fn sdf_linear_path(func: &MirFunction, start: &BasicBlockId) -> Option<(Vec<Stat
         stmts.extend(block.statements.iter().cloned());
         match &block.terminator {
             Terminator::Branch { target } => id = target.clone(),
-            Terminator::Return {
-                value: Some(place),
-            } => return Some((stmts, place.local.clone())),
+            Terminator::Return { value: Some(place) } => return Some((stmts, place.local.clone())),
             _ => return None,
         }
     }
@@ -7873,9 +7953,7 @@ fn sdf_recognize_consumer(
     }
     let entry = func.blocks.first()?;
     let (disc_place, nil_bb, cons_bb) = match &entry.terminator {
-        Terminator::Switch {
-            value, targets, ..
-        } => {
+        Terminator::Switch { value, targets, .. } => {
             let n = targets.iter().find(|(t, _)| *t == nil_tag)?.1.clone();
             let c = targets.iter().find(|(t, _)| *t == cons_tag)?.1.clone();
             (value.clone(), n, c)
@@ -7890,9 +7968,11 @@ fn sdf_recognize_consumer(
             saw_discriminant = true;
             break;
         }
-        let def = func.blocks.iter().flat_map(|b| b.statements.iter()).find(
-            |Statement::Assign(d, _)| d.local == cur,
-        );
+        let def = func
+            .blocks
+            .iter()
+            .flat_map(|b| b.statements.iter())
+            .find(|Statement::Assign(d, _)| d.local == cur);
         match def {
             Some(Statement::Assign(_, Rvalue::Discriminant(p))) => {
                 if p.local == func.params[0].0 {
@@ -7910,10 +7990,13 @@ fn sdf_recognize_consumer(
     }
 
     let (nil_stmts, nil_ret) = sdf_linear_path(func, &nil_bb)?;
-    let nil_value = sdf_place_const(&nil_stmts, &Place {
-        local: nil_ret,
-        projections: vec![],
-    })?;
+    let nil_value = sdf_place_const(
+        &nil_stmts,
+        &Place {
+            local: nil_ret,
+            projections: vec![],
+        },
+    )?;
 
     let cons_block = sdf_block(func, &cons_bb)?;
     let mut head_local = None;
@@ -8050,7 +8133,8 @@ fn sdf_build_function(
         local: name.to_string(),
         projections: vec![],
     };
-    let int = |v: i64| Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(v, Type::I64));
+    let int =
+        |v: i64| Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(v, Type::I64));
     let assign = |name: &str, rv: Rvalue| Statement::Assign(place(name), rv);
 
     let mut cond_stmts = producer.cond_stmts.clone();
@@ -8142,10 +8226,7 @@ fn sdf_build_function(
                             mutable: true,
                         });
                     }
-                    stmts.insert(
-                        0,
-                        assign(&delta_local, int(transition.delta)),
-                    );
+                    stmts.insert(0, assign(&delta_local, int(transition.delta)));
                 }
                 let target_tag = tags.get(target).copied().unwrap_or(0);
                 let tag_local = format!("__sdf_t_{}", trans_id.0);
@@ -8202,7 +8283,10 @@ fn sdf_build_function(
             // successor; route impossible heads to the shared unreachable block.
             unreachable_id.clone()
         });
-        state_targets.push((tags.get(&state.name).copied().unwrap_or(0), dispatch_id.clone()));
+        state_targets.push((
+            tags.get(&state.name).copied().unwrap_or(0),
+            dispatch_id.clone(),
+        ));
         blocks.push(MirBasicBlock {
             id: dispatch_id,
             arguments: vec![],
@@ -8232,13 +8316,8 @@ fn sdf_build_function(
     blocks.push(MirBasicBlock {
         id: latch_id,
         arguments: vec![],
-        statements: vec![Statement::Assign(
-            place(n_local),
-            Rvalue::Use(next_place),
-        )],
-        terminator: Terminator::Branch {
-            target: header_id,
-        },
+        statements: vec![Statement::Assign(place(n_local), Rvalue::Use(next_place))],
+        terminator: Terminator::Branch { target: header_id },
     });
 
     // Exit: add the nullary arm's value for the final state.
@@ -8394,13 +8473,9 @@ pub fn deforest_scalar_stream_dfa(program: &mut MirProgram) -> usize {
                         {
                             continue;
                         }
-                        let Some(chain) = sdf_trace_chain(
-                            &block.statements,
-                            pi,
-                            ci,
-                            &pd.local,
-                            &cargs[0].local,
-                        ) else {
+                        let Some(chain) =
+                            sdf_trace_chain(&block.statements, pi, ci, &pd.local, &cargs[0].local)
+                        else {
                             continue;
                         };
                         sites.push(SdfCallSite {
@@ -8452,13 +8527,7 @@ pub fn deforest_scalar_stream_dfa(program: &mut MirProgram) -> usize {
             program.functions.push(fused);
 
             let mut group = group;
-            group.sort_by_key(|s| {
-                (
-                    s.func_idx,
-                    s.block_idx,
-                    std::cmp::Reverse(s.consumer_idx),
-                )
-            });
+            group.sort_by_key(|s| (s.func_idx, s.block_idx, std::cmp::Reverse(s.consumer_idx)));
             for site in group {
                 let func = &mut program.functions[site.func_idx];
                 let tag_temp = format!("__sdf_init_{}_{}", site.block_idx, site.consumer_idx);
@@ -8484,12 +8553,10 @@ pub fn deforest_scalar_stream_dfa(program: &mut MirProgram) -> usize {
                                 local: tag_temp.clone(),
                                 projections: vec![],
                             },
-                            Rvalue::Constant(
-                                crate::typecheck::typed_ast::TypedLiteral::Int(
-                                    initial_tag,
-                                    Type::I64,
-                                ),
-                            ),
+                            Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
+                                initial_tag,
+                                Type::I64,
+                            )),
                         ));
                         new_stmts.push(Statement::Assign(
                             Place {

@@ -181,7 +181,11 @@ impl<'a> MrscOracleEngine<'a> {
             .unwrap_or(None)
     }
 
-    fn record_decision(&self, frontier: &mut OracleParetoFrontier, decision: MrscSelectionDecision) {
+    fn record_decision(
+        &self,
+        frontier: &mut OracleParetoFrontier,
+        decision: MrscSelectionDecision,
+    ) {
         frontier.selection = Some(decision.clone());
         if let Ok(mut guard) = self.last_decision.lock() {
             *guard = Some(decision);
@@ -201,7 +205,9 @@ impl<'a> MrscOracleEngine<'a> {
             .with_recurrence_solving(self.fold_constants)
             .run();
         let baseline_cost = self.cost_model.evaluate(self.func, &baseline_tree);
-        let baseline_score = self.cost_model.score(&baseline_cost, self.contract.objective);
+        let baseline_score = self
+            .cost_model
+            .score(&baseline_cost, self.contract.objective);
         let baseline = OracleCandidate {
             depth: 0,
             residual: self.func.clone(),
@@ -268,7 +274,9 @@ impl<'a> MrscOracleEngine<'a> {
             distill_engine.distill_process_tree(&mut tree_distill);
             let res_distill = residualize_process_tree(&tree_distill, self.func);
             let cost_distill = self.cost_model.evaluate(&res_distill, &tree_distill);
-            let score_distill = self.cost_model.score(&cost_distill, self.contract.objective);
+            let score_distill = self
+                .cost_model
+                .score(&cost_distill, self.contract.objective);
             frontier.insert(OracleCandidate {
                 depth: current_depth,
                 residual: res_distill,
@@ -283,11 +291,9 @@ impl<'a> MrscOracleEngine<'a> {
         let best = frontier.select_optimal(self.contract.objective).cloned();
         let mut decision = match &best {
             Some(candidate) => {
-                let mut decision = self.cost_model.decide(
-                    &baseline.cost,
-                    Some(&candidate.cost),
-                    self.contract,
-                );
+                let mut decision =
+                    self.cost_model
+                        .decide(&baseline.cost, Some(&candidate.cost), self.contract);
                 decision.candidate_name = Some(format!("IDDFS_depth_{}", candidate.depth));
                 decision.candidate_objective_score = candidate.fitness_score;
                 decision
@@ -356,11 +362,9 @@ impl<'a> MrscOracleEngine<'a> {
                 let cached_cost = self
                     .cost_model
                     .evaluate_function(&residual, &super::drive::SupercompilerStats::default());
-                let mut decision = self.cost_model.decide(
-                    &baseline_cost,
-                    Some(&cached_cost),
-                    self.contract,
-                );
+                let mut decision =
+                    self.cost_model
+                        .decide(&baseline_cost, Some(&cached_cost), self.contract);
                 decision.candidate_name = Some("Cached_Specialization".to_string());
                 decision.candidate_objective_score =
                     self.cost_model.score(&cached_cost, self.contract.objective);

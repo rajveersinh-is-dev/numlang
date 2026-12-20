@@ -2585,9 +2585,7 @@ impl<'a> KInductionValidator<'a> {
             SmtResult::Unsat => Ok(true),
             SmtResult::Unknown => Err(ValidationError::SolverIncomplete {
                 func: self.candidate.name.clone(),
-                message: format!(
-                    "inductive step at depth {k} exceeded the SMT search budget"
-                ),
+                message: format!("inductive step at depth {k} exceeded the SMT search budget"),
             }),
             SmtResult::Sat(counterexample) => Err(ValidationError::InductiveStepFailed {
                 func: self.candidate.name.clone(),

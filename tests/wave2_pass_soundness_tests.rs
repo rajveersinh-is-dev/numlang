@@ -880,5 +880,8 @@ fn main() -> i64 {
 "#;
     let base = run_numlang(code, false);
     let sc = run_numlang(code, true);
-    assert_eq!(base, sc, "wave-2 dead-loop trap-suppression bug still present");
+    assert_eq!(
+        base, sc,
+        "wave-2 dead-loop trap-suppression bug still present"
+    );
 }

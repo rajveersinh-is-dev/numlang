@@ -7,8 +7,8 @@ use numlang::mir::lower::{lower_program, MirProgram};
 use numlang::mir::supercompiler::drive::SupercompilerStats;
 use numlang::mir::supercompiler::mrsc::{
     CandidateMetrics, CustomWeightedObjective, ExplorationOptions, MinCodeSizeObjective,
-    MinDynamicBranchObjective, MultiResultEngine, ParetoCandidate, ParetoFrontier,
-    ParetoObjective, ResidualObjective,
+    MinDynamicBranchObjective, MultiResultEngine, ParetoCandidate, ParetoFrontier, ParetoObjective,
+    ResidualObjective,
 };
 use numlang::mir::supercompiler::SupercompileMode;
 use numlang::mir::Terminator;

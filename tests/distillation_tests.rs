@@ -729,7 +729,6 @@ fn test_distillation_three_function_chain() {
     assert_eq!(code_res, 14, "(2+1) + (4+1) + 6 = 14");
 }
 
-
 // ---------------------------------------------------------------------------
 // Benchmark-shaped pipelines: the standard optimiser inlines direct calls
 // before MIR lowering, so the composition must be recovered from the inlined
@@ -1286,4 +1285,3 @@ fn test_distill_renamed_constant_stream_pipeline() {
     // produce(50)=19600, 19600%10000=9600, 10*9600=96000, 96000%256=0.
     assert_eq!(code_res, 0);
 }
-

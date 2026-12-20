@@ -136,7 +136,10 @@ fn profile(mir: &numlang::mir::lower::MirProgram) -> (usize, usize, Vec<i64>) {
                         arithmetic += 1;
                     }
                     Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, _))
-                        if !place.projections.iter().any(|p| matches!(p, Projection::Index(_))) =>
+                        if !place
+                            .projections
+                            .iter()
+                            .any(|p| matches!(p, Projection::Index(_))) =>
                     {
                         constants.push(*v);
                     }

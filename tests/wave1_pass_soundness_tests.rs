@@ -62,9 +62,7 @@ fn run_numlang(code: &str, supercompile: bool) -> RunResult {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_numlang"));
     cmd.arg("run");
     if supercompile {
-        cmd.arg("--supercompile")
-            .arg("--mode")
-            .arg("distill");
+        cmd.arg("--supercompile").arg("--mode").arg("distill");
     }
     cmd.arg("--no-cache").arg(&src_file);
 
@@ -388,10 +386,7 @@ fn cfa_core_cases() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for &(s, c, m) in cfgs {
         for &n in &ns {
-            let code = subst(
-                CFA_CORE,
-                &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)],
-            );
+            let code = subst(CFA_CORE, &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)]);
             out.push((format!("cfa_core S={s} C={c} M={m} N={n}"), code));
         }
     }
@@ -406,10 +401,7 @@ fn cfa_trip_count_cases() -> Vec<(String, String)> {
             (CFA_USE_CHAIN, "use_chain"),
             (CFA_DECREMENTING_IV, "dec_iv"),
         ] {
-            let code = subst(
-                tpl,
-                &[("{S}", 3), ("{C}", 7), ("{M}", 100), ("{N}", n)],
-            );
+            let code = subst(tpl, &[("{S}", 3), ("{C}", 7), ("{M}", 100), ("{N}", n)]);
             out.push((format!("cfa_{name} N={n}"), code));
         }
     }
@@ -431,10 +423,7 @@ fn cfa_guard_and_escape_cases() -> Vec<(String, String)> {
     ];
     for &(s, c, m) in cfgs {
         for &n in &[0, 1, 5, 64] {
-            let code = subst(
-                CFA_CORE,
-                &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)],
-            );
+            let code = subst(CFA_CORE, &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)]);
             out.push((format!("cfa_guard S={s} C={c} M={m} N={n}"), code));
         }
     }
@@ -467,7 +456,13 @@ fn cfa_guard_and_escape_cases() -> Vec<(String, String)> {
     for &n in &[-1, 0, 2, 9] {
         let code = subst(
             CFA_DIFFERING_BRANCH_ARMS,
-            &[("{S}", 3), ("{C}", 7), ("{C2}", 11), ("{M}", 100), ("{N}", n)],
+            &[
+                ("{S}", 3),
+                ("{C}", 7),
+                ("{C2}", 11),
+                ("{M}", 100),
+                ("{N}", n),
+            ],
         );
         out.push((format!("cfa_differing_arms N={n}"), code));
     }
@@ -653,13 +648,7 @@ fn prefix_cases() -> Vec<(String, String)> {
 // 3. algebra_reaches_from_arm_entry (relaxed algebraic-fusion join search)
 // ===========================================================================
 
-fn dfa_program(
-    passes: i64,
-    weave_len: i64,
-    mul: i64,
-    add: i64,
-    variant: usize,
-) -> String {
+fn dfa_program(passes: i64, weave_len: i64, mul: i64, add: i64, variant: usize) -> String {
     let (state_x, state_y, state_z, extra) = match variant {
         // Original DFA from the d33586f regression.
         0 => (
@@ -903,10 +892,7 @@ fn fuzz_cases(count: usize) -> Vec<(String, String)> {
                 let m = rng.range(2, 1000);
                 let c = rng.range(1, m);
                 let s = rng.range(0, m);
-                subst(
-                    CFA_CORE,
-                    &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)],
-                )
+                subst(CFA_CORE, &[("{S}", s), ("{C}", c), ("{M}", m), ("{N}", n)])
             }
             1 => {
                 let n = rng.range(-3, 60);
@@ -985,7 +971,10 @@ fn test_case_inventory() {
     let inventory = [
         ("cfa_core_and_wrap_boundaries", cfa_core_cases().len()),
         ("cfa_trip_counts", cfa_trip_count_cases().len()),
-        ("cfa_guards_side_effects", cfa_guard_and_escape_cases().len()),
+        (
+            "cfa_guards_side_effects",
+            cfa_guard_and_escape_cases().len(),
+        ),
         ("prefix_array_and_switch", prefix_cases().len()),
         ("algebraic_arm_entry_switch", algebra_cases().len()),
         ("randomized_fuzz", fuzz_cases(100).len()),
@@ -995,7 +984,10 @@ fn test_case_inventory() {
         eprintln!("W2E-INVENTORY {name}: {count} cases");
         total += count;
     }
-    eprintln!("W2E-INVENTORY TOTAL: {total} cases ({} process invocations)", total * 2);
+    eprintln!(
+        "W2E-INVENTORY TOTAL: {total} cases ({} process invocations)",
+        total * 2
+    );
     assert_eq!(total, 351, "case inventory changed; update this assertion");
 }
 

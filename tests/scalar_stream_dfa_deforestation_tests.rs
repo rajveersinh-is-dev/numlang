@@ -207,10 +207,22 @@ fn compile_and_run(src: &str) -> (i32, String) {
 #[test]
 fn stream_dfa_fuses_into_a_runnable_loop() {
     let p = fused_profile(CHAIN_DFA);
-    assert!(p.loop_back_edges > 0, "fused DFA must retain a loop: {:?}", p);
-    assert!(p.switches > 0, "fused DFA must retain state switches: {:?}", p);
+    assert!(
+        p.loop_back_edges > 0,
+        "fused DFA must retain a loop: {:?}",
+        p
+    );
+    assert!(
+        p.switches > 0,
+        "fused DFA must retain state switches: {:?}",
+        p
+    );
     assert!(p.branch_ifs > 0, "fused DFA must retain a branch: {:?}", p);
-    assert!(p.arithmetic > 0, "fused DFA must retain arithmetic: {:?}", p);
+    assert!(
+        p.arithmetic > 0,
+        "fused DFA must retain arithmetic: {:?}",
+        p
+    );
     assert_eq!(p.heap_ops, 0, "fused DFA must not allocate or load boxes");
     assert_eq!(p.arrays, 0, "fused DFA must not materialise a table");
 }
@@ -221,11 +233,7 @@ fn stream_dfa_returns_the_independently_computed_answer() {
     for src in [CHAIN_DFA, CHAIN_DFA_RENAMED] {
         let (code, stdout) = compile_and_run(src);
         assert_eq!(stdout, expected.to_string(), "wrong stdout");
-        assert_eq!(
-            code,
-            expected.rem_euclid(256) as i32,
-            "wrong exit code"
-        );
+        assert_eq!(code, expected.rem_euclid(256) as i32, "wrong exit code");
     }
 }
 
@@ -245,7 +253,8 @@ fn stream_dfa_does_not_emit_the_answer_as_a_literal() {
     for func in &mir.functions {
         for block in &func.blocks {
             for Statement::Assign(_, rv) in &block.statements {
-                if let Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, _)) = rv {
+                if let Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, _)) = rv
+                {
                     assert_ne!(*v, expected, "the answer must be computed, not emitted");
                 }
             }

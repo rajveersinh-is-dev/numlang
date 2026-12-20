@@ -48,8 +48,8 @@ use numlang::mir::{Projection, Terminator};
 use numlang::parser::parse;
 use numlang::runtime_input::set_ast_runtime_computation_guard;
 use numlang::token::tokenize;
-use numlang::typecheck::typed_ast::TypedLiteral;
 use numlang::typecheck::typecheck;
+use numlang::typecheck::typed_ast::TypedLiteral;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -166,9 +166,7 @@ fn mir_has_binary_op(mir: &MirProgram, pred: impl Fn(&BinaryOp) -> bool) -> bool
         .iter()
         .flat_map(|f| f.blocks.iter())
         .flat_map(|b| b.statements.iter())
-        .any(|stmt| {
-            matches!(stmt, Statement::Assign(_, Rvalue::BinaryOp(op, _, _)) if pred(op))
-        })
+        .any(|stmt| matches!(stmt, Statement::Assign(_, Rvalue::BinaryOp(op, _, _)) if pred(op)))
 }
 
 /// Fingerprint the MIR handed to Cranelift by the driver-equivalent pipeline.
@@ -1178,11 +1176,7 @@ fn fusion_kernels() -> Vec<Kernel> {
         },
         Kernel {
             tag: "tree_flip",
-            source: tree_flip_program(
-                FUSION_TREE_DEPTH,
-                FUSION_TREE_VAL,
-                FUSION_TREE_REPS,
-            ),
+            source: tree_flip_program(FUSION_TREE_DEPTH, FUSION_TREE_VAL, FUSION_TREE_REPS),
             expected: ref_tree_flip(FUSION_TREE_DEPTH, FUSION_TREE_VAL, FUSION_TREE_REPS),
         },
         Kernel {
@@ -1429,9 +1423,18 @@ fn matrix_power_recurrence_emits_intrinsic_and_modular_arithmetic() {
         "modular affine closed form must emit a Mod:\n{mir:#?}"
     );
     let p = residual_profile(&source);
-    assert!(!p.constants.contains(&expected), "answer literal emitted: {p:?}");
-    assert!(!p.is_precomputed(Some(expected)), "precomputed answer/table: {p:?}");
-    assert_eq!(p.constant_array_stores, 0, "matrix form must not materialise a table: {p:?}");
+    assert!(
+        !p.constants.contains(&expected),
+        "answer literal emitted: {p:?}"
+    );
+    assert!(
+        !p.is_precomputed(Some(expected)),
+        "precomputed answer/table: {p:?}"
+    );
+    assert_eq!(
+        p.constant_array_stores, 0,
+        "matrix form must not materialise a table: {p:?}"
+    );
 }
 
 /// The Hofstadter sqrt form computes with `sqrt` plus integer corrections:
@@ -1453,9 +1456,18 @@ fn hofstadter_sqrt_form_emits_sqrt_instead_of_a_table() {
         "sqrt correction arithmetic missing:\n{mir:#?}"
     );
     let p = residual_profile(&source);
-    assert!(p.computes() && p.arithmetic > 0, "sqrt form must compute: {p:?}");
-    assert!(!p.constants.contains(&expected), "answer literal emitted: {p:?}");
-    assert!(!p.is_precomputed(Some(expected)), "precomputed answer/table: {p:?}");
+    assert!(
+        p.computes() && p.arithmetic > 0,
+        "sqrt form must compute: {p:?}"
+    );
+    assert!(
+        !p.constants.contains(&expected),
+        "answer literal emitted: {p:?}"
+    );
+    assert!(
+        !p.is_precomputed(Some(expected)),
+        "precomputed answer/table: {p:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,10 +1570,7 @@ fn fusion_kernels_still_return_independent_answers() {
 /// Same derivation, completely different identifiers: fingerprints must match.
 #[test]
 fn fusion_detector_is_alpha_renaming_invariant() {
-    let a = residual_profile(&append3_program(
-        FUSION_APPEND_LEN,
-        FUSION_APPEND_REPS,
-    ));
+    let a = residual_profile(&append3_program(FUSION_APPEND_LEN, FUSION_APPEND_REPS));
     let b = residual_profile(&append3_program_renamed(
         FUSION_APPEND_LEN,
         FUSION_APPEND_REPS,
@@ -1703,16 +1712,8 @@ fn cli_guard_keeps_fusion_kernel_computed() {
 /// `cargo test --test runtime_perf_regression_tests -- --ignored --nocapture`.
 const PERF_CASES: &[(&str, &str, u128)] = &[
     ("tri_sum", "bench/showdown/numlang/tri_sum.nl", 1_000_000),
-    (
-        "hofstadter",
-        "bench/showdown/numlang/hofstadter.nl",
-        2_000,
-    ),
-    (
-        "fib_matrix",
-        "bench/showdown/numlang/fib_matrix.nl",
-        2_000,
-    ),
+    ("hofstadter", "bench/showdown/numlang/hofstadter.nl", 2_000),
+    ("fib_matrix", "bench/showdown/numlang/fib_matrix.nl", 2_000),
     ("kmp", "bench/showdown/numlang/kmp.nl", 10_000),
     (
         "nested_stencil",
@@ -1852,7 +1853,11 @@ const FUSION_PERF_CASES: &[(&str, &str, u128)] = &[
     ("nrev", "bench/showdown/numlang/nrev.nl", 5_000),
     ("tree_flip", "bench/showdown/numlang/tree_flip.nl", 5_000),
     ("sum_map", "bench/showdown/numlang/sum_map.nl", 50_000),
-    ("stream_take", "bench/showdown/numlang/stream_take.nl", 50_000),
+    (
+        "stream_take",
+        "bench/showdown/numlang/stream_take.nl",
+        50_000,
+    ),
     (
         "nested_stencil",
         "bench/showdown/extended/numlang/nested_stencil.nl",

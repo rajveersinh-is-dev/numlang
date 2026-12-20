@@ -8,13 +8,13 @@
 use std::fs;
 use std::process::Command;
 
-use numlang::codegen::linker::link_executable;
 use numlang::codegen::compile_supercompiled_to_obj;
+use numlang::codegen::linker::link_executable;
 use numlang::compiler::{distill_and_optimize, CompilerConfig};
 use numlang::mir::lower::lower_program;
 use numlang::mir::supercompiler::recurrence::{
-    collapse_mutual_array_recurrences, mutual_recurrence_closed_form,
-    simulate_mutual_recurrence, MutualSide,
+    collapse_mutual_array_recurrences, mutual_recurrence_closed_form, simulate_mutual_recurrence,
+    MutualSide,
 };
 use numlang::parser::parse;
 use numlang::token::tokenize;

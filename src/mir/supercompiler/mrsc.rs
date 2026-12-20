@@ -245,7 +245,11 @@ fn cmp_candidate_for_tiebreak(a: &ParetoCandidate, b: &ParetoCandidate) -> std::
         .code_size
         .total_cmp(&b.metrics.code_size)
         .then_with(|| a.metrics.dynamic_steps.total_cmp(&b.metrics.dynamic_steps))
-        .then_with(|| a.metrics.dynamic_branches.total_cmp(&b.metrics.dynamic_branches))
+        .then_with(|| {
+            a.metrics
+                .dynamic_branches
+                .total_cmp(&b.metrics.dynamic_branches)
+        })
         .then_with(|| a.name.cmp(&b.name))
 }
 
@@ -820,7 +824,12 @@ impl<'a> MultiResultEngine<'a> {
 
         if decision.accepted {
             if let Some((candidate, score)) = selected {
-                return (candidate.residual.clone(), candidate.tree.clone(), score, decision);
+                return (
+                    candidate.residual.clone(),
+                    candidate.tree.clone(),
+                    score,
+                    decision,
+                );
             }
         }
 
@@ -1415,14 +1424,8 @@ fn estimate_loop_trip_count(func: &MirFunction, header: usize) -> f64 {
                 let Some(bound) = constant_value(func, candidate) else {
                     continue;
                 };
-                let increasing = matches!(
-                    op,
-                    crate::ast::BinaryOp::Lt | crate::ast::BinaryOp::Le
-                );
-                let decreasing = matches!(
-                    op,
-                    crate::ast::BinaryOp::Gt | crate::ast::BinaryOp::Ge
-                );
+                let increasing = matches!(op, crate::ast::BinaryOp::Lt | crate::ast::BinaryOp::Le);
+                let decreasing = matches!(op, crate::ast::BinaryOp::Gt | crate::ast::BinaryOp::Ge);
                 if (increasing && !constant_on_left) || (decreasing && constant_on_left) {
                     return (bound.max(1) as f64).min(MAX_LOOP_TRIP_COUNT);
                 }

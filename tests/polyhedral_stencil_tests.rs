@@ -436,5 +436,9 @@ fn test_constant_array_pipeline_folds_to_constant() {
     // compute: xs = [(10%7)*2=6, (20%7)*3=18, (30%7)*1=2, (40%7)*4=20]
     // ys[0]+=xs[0]+1=7, ys[1]+=xs[1]+2=20, ys[0]+=xs[2]+0=9, ys[1]+=xs[3]+3=43
     // total = ys[0]*5 + ys[1]*3 = 45 + 129 = 174
-    assert_eq!(res, expected_exit(174), "constant array pipeline result mismatch");
+    assert_eq!(
+        res,
+        expected_exit(174),
+        "constant array pipeline result mismatch"
+    );
 }

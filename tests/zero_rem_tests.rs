@@ -28,7 +28,11 @@ fn run_code(src: &str, name: &str) -> i32 {
         .arg(&exe)
         .output()
         .expect("build");
-    assert!(build.status.success(), "build failed: {}", String::from_utf8_lossy(&build.stderr));
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     let out = Command::new(&exe).output().expect("run");
     out.status.code().expect("exit code")
 }
@@ -101,7 +105,10 @@ fn negative_and_positive_zero_tests_match_rust_semantics() {
     );
     // The oracle value is computed by the same Rust semantics above; the
     // exit code is that value modulo 251 (the program's own final modulus).
-    assert_eq!(run_code(&src, "zero_rem_semantics"), (expected % 251) as i32);
+    assert_eq!(
+        run_code(&src, "zero_rem_semantics"),
+        (expected % 251) as i32
+    );
 }
 
 #[test]
@@ -118,9 +125,15 @@ fn value_modulo_is_not_rewritten() {
     assert_eq!(run_code(src, "zero_rem_value_use"), 42);
     let mir = residual(src);
     // At least one real Mod must remain for the value computation.
-    assert!(count_ops(&mir, BinaryOp::Mod) >= 1, "value modulo was rewritten: {mir:#?}");
+    assert!(
+        count_ops(&mir, BinaryOp::Mod) >= 1,
+        "value modulo was rewritten: {mir:#?}"
+    );
     // And the zero test must have become a bitmask.
-    assert!(count_ops(&mir, BinaryOp::BitAnd) >= 1, "zero test not reduced: {mir:#?}");
+    assert!(
+        count_ops(&mir, BinaryOp::BitAnd) >= 1,
+        "zero test not reduced: {mir:#?}"
+    );
 }
 
 #[test]
@@ -141,7 +154,13 @@ fn rewrite_is_independent_of_identifiers() {
     "#;
     let ma = residual(a);
     let mb = residual(b);
-    assert_eq!(count_ops(&ma, BinaryOp::BitAnd), count_ops(&mb, BinaryOp::BitAnd));
+    assert_eq!(
+        count_ops(&ma, BinaryOp::BitAnd),
+        count_ops(&mb, BinaryOp::BitAnd)
+    );
     assert_eq!(count_ops(&ma, BinaryOp::Mod), count_ops(&mb, BinaryOp::Mod));
-    assert_eq!(run_code(a, "zero_rem_alpha_a"), run_code(b, "zero_rem_alpha_b"));
+    assert_eq!(
+        run_code(a, "zero_rem_alpha_a"),
+        run_code(b, "zero_rem_alpha_b")
+    );
 }

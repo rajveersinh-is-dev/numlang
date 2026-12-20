@@ -635,17 +635,28 @@ fn solve_recurrence_impl(
     // Linear-mod recurrence: s_k = (s0 + k * C) mod M
     // Appears as constant difference C with periodic wraps by -M.
     if samples.len() >= 6 {
-        let diffs: Vec<i64> = samples.windows(2).map(|w| w[1].wrapping_sub(w[0])).collect();
+        let diffs: Vec<i64> = samples
+            .windows(2)
+            .map(|w| w[1].wrapping_sub(w[0]))
+            .collect();
         let mut pos_d = None;
         let mut neg_d = None;
         let mut ok = true;
         for &d in &diffs {
             if d >= 0 {
-                if pos_d.is_none() { pos_d = Some(d); }
-                else if pos_d != Some(d) { ok = false; break; }
+                if pos_d.is_none() {
+                    pos_d = Some(d);
+                } else if pos_d != Some(d) {
+                    ok = false;
+                    break;
+                }
             } else {
-                if neg_d.is_none() { neg_d = Some(d); }
-                else if neg_d != Some(d) { ok = false; break; }
+                if neg_d.is_none() {
+                    neg_d = Some(d);
+                } else if neg_d != Some(d) {
+                    ok = false;
+                    break;
+                }
             }
         }
         if ok {
@@ -655,19 +666,27 @@ fn solve_recurrence_impl(
                     // Verify all samples
                     let mut valid = true;
                     for (k, &sv) in samples.iter().enumerate() {
-                        let expected = ((s0 as i128 + (k as i128) * (c as i128)).rem_euclid(m as i128)) as i64;
-                        if sv != expected { valid = false; break; }
+                        let expected =
+                            ((s0 as i128 + (k as i128) * (c as i128)).rem_euclid(m as i128)) as i64;
+                        if sv != expected {
+                            valid = false;
+                            break;
+                        }
                     }
                     if valid {
                         let s0_term = interner.intern_int(s0);
                         let c_term = interner.intern_int(c);
                         let m_term = interner.intern_int(m);
-                        let k_times_c = interner.intern_binary(BinaryOp::Mul, num_iters, c_term, Type::I64);
-                        let sum = interner.intern_binary(BinaryOp::Add, s0_term, k_times_c, Type::I64);
+                        let k_times_c =
+                            interner.intern_binary(BinaryOp::Mul, num_iters, c_term, Type::I64);
+                        let sum =
+                            interner.intern_binary(BinaryOp::Add, s0_term, k_times_c, Type::I64);
                         // Use rem_euclid semantics for safety: ((sum % m) + m) % m
                         let rem = interner.intern_binary(BinaryOp::Mod, sum, m_term, Type::I64);
-                        let rem_plus_m = interner.intern_binary(BinaryOp::Add, rem, m_term, Type::I64);
-                        let result = interner.intern_binary(BinaryOp::Mod, rem_plus_m, m_term, Type::I64);
+                        let rem_plus_m =
+                            interner.intern_binary(BinaryOp::Add, rem, m_term, Type::I64);
+                        let result =
+                            interner.intern_binary(BinaryOp::Mod, rem_plus_m, m_term, Type::I64);
                         return Some(result);
                     }
                 }
@@ -1199,7 +1218,10 @@ fn has_deref(p: &Place) -> bool {
 /// Rename every place occurrence in a place (including index expressions).
 fn rename_place(p: &Place, names: &HashMap<String, String>) -> Place {
     Place {
-        local: names.get(&p.local).cloned().unwrap_or_else(|| p.local.clone()),
+        local: names
+            .get(&p.local)
+            .cloned()
+            .unwrap_or_else(|| p.local.clone()),
         projections: p
             .projections
             .iter()
@@ -1218,11 +1240,9 @@ fn rename_rvalue(rv: &Rvalue, names: &HashMap<String, String>) -> Rvalue {
     match rv {
         Rvalue::Use(p) => Rvalue::Use(rename_place(p, names)),
         Rvalue::UnaryOp(op, p) => Rvalue::UnaryOp(*op, rename_place(p, names)),
-        Rvalue::BinaryOp(op, a, b) => Rvalue::BinaryOp(
-            *op,
-            rename_place(a, names),
-            rename_place(b, names),
-        ),
+        Rvalue::BinaryOp(op, a, b) => {
+            Rvalue::BinaryOp(*op, rename_place(a, names), rename_place(b, names))
+        }
         Rvalue::Select(c, t, e) => Rvalue::Select(
             rename_place(c, names),
             rename_place(t, names),
@@ -1296,7 +1316,11 @@ pub fn convert_simple_diamonds_to_selects_mir_function(func: &mut MirFunction) -
                 let (Some(&arm), Some(&join)) = (idx.get(arm_id), idx.get(join_id)) else {
                     continue;
                 };
-                if arm == bi || join == bi || preds[arm].len() != 1 || !arm_is_if_convertible(func, arm) {
+                if arm == bi
+                    || join == bi
+                    || preds[arm].len() != 1
+                    || !arm_is_if_convertible(func, arm)
+                {
                     continue;
                 }
                 let arm_join = match &func.blocks[arm].terminator {
@@ -1306,7 +1330,8 @@ pub fn convert_simple_diamonds_to_selects_mir_function(func: &mut MirFunction) -
                 if arm_join != Some(join) {
                     continue;
                 }
-                if func.blocks[arm].statements.is_empty() || !func.blocks[join].arguments.is_empty() {
+                if func.blocks[arm].statements.is_empty() || !func.blocks[join].arguments.is_empty()
+                {
                     continue;
                 }
                 // The fall-through arm must leave every assigned local at the
@@ -1406,7 +1431,8 @@ pub fn coalesce_straight_line_blocks_mir_function(func: &mut MirFunction) -> usi
             let Some(&bi) = idx.get(target) else {
                 continue;
             };
-            if ai == bi || bi == 0 || preds[bi].len() != 1 || !func.blocks[bi].arguments.is_empty() {
+            if ai == bi || bi == 0 || preds[bi].len() != 1 || !func.blocks[bi].arguments.is_empty()
+            {
                 continue;
             }
             // Never merge a block whose terminator returns to `ai`: that would

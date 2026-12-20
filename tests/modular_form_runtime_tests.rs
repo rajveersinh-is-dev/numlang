@@ -22,8 +22,8 @@ use numlang::mir::supercompiler::supercompile_mir_program;
 use numlang::mir::Terminator;
 use numlang::parser::parse;
 use numlang::token::tokenize;
-use numlang::typecheck::typed_ast::TypedLiteral;
 use numlang::typecheck::typecheck;
+use numlang::typecheck::typed_ast::TypedLiteral;
 use std::fs;
 use std::process::Command;
 
@@ -130,9 +130,11 @@ fn profile(mir: &MirProgram, answer: i64) -> Shape {
                         if *v == answer {
                             s.answer_literal += 1;
                         }
-                        if dest.projections.iter().any(|p| {
-                            matches!(p, numlang::mir::Projection::Index(_))
-                        }) {
+                        if dest
+                            .projections
+                            .iter()
+                            .any(|p| matches!(p, numlang::mir::Projection::Index(_)))
+                        {
                             s.const_stores += 1;
                         }
                     }
@@ -174,17 +176,29 @@ fn run_mir(mir: &MirProgram, tag: &str) -> (i32, String) {
 #[test]
 fn closed_program_emits_algorithm_without_answer_literal() {
     let answer = 334_154_286i64;
-    for (tag, src) in [
-        ("named", COUPLED_FIB),
-        ("renamed", COUPLED_FIB_RENAMED),
-    ] {
+    for (tag, src) in [("named", COUPLED_FIB), ("renamed", COUPLED_FIB_RENAMED)] {
         let mir = closed_mir(src);
         let shape = profile(&mir, answer);
-        assert_eq!(shape.answer_literal, 0, "{tag}: answer literal emitted: {shape:?}");
-        assert_eq!(shape.const_stores, 0, "{tag}: lookup table emitted: {shape:?}");
-        assert!(shape.mul > 0 && shape.mod_ > 0, "{tag}: no arithmetic emitted: {shape:?}");
-        assert_eq!(shape.pure_calls, 1, "{tag}: producer call not preserved once: {shape:?}");
-        assert_eq!(shape.main_branchy_blocks, 0, "{tag}: accumulator loop not collapsed: {shape:?}");
+        assert_eq!(
+            shape.answer_literal, 0,
+            "{tag}: answer literal emitted: {shape:?}"
+        );
+        assert_eq!(
+            shape.const_stores, 0,
+            "{tag}: lookup table emitted: {shape:?}"
+        );
+        assert!(
+            shape.mul > 0 && shape.mod_ > 0,
+            "{tag}: no arithmetic emitted: {shape:?}"
+        );
+        assert_eq!(
+            shape.pure_calls, 1,
+            "{tag}: producer call not preserved once: {shape:?}"
+        );
+        assert_eq!(
+            shape.main_branchy_blocks, 0,
+            "{tag}: accumulator loop not collapsed: {shape:?}"
+        );
     }
 }
 
@@ -247,7 +261,10 @@ fn integrated_pipeline_emits_runtime_arithmetic() {
             })
         })
     });
-    assert!(has_producer_intrinsic, "expected recurrence-solved producer");
+    assert!(
+        has_producer_intrinsic,
+        "expected recurrence-solved producer"
+    );
     let (code, out) = run_mir(&mir, "integrated");
     assert_eq!(out, "334154286");
     assert_eq!(code, 46);

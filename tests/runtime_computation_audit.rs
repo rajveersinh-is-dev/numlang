@@ -40,8 +40,8 @@ use numlang::mir::{Projection, Terminator};
 use numlang::parser::parse;
 use numlang::runtime_input::set_ast_runtime_computation_guard;
 use numlang::token::tokenize;
-use numlang::typecheck::typed_ast::TypedLiteral;
 use numlang::typecheck::typecheck;
+use numlang::typecheck::typed_ast::TypedLiteral;
 use std::fs;
 use std::process::Command;
 
@@ -72,12 +72,12 @@ impl Profile {
     /// result of the program, or `None` when the result is input-dependent.
     fn is_precomputed(&self, answer: Option<i64>) -> bool {
         // C1: the final answer is emitted as a literal and there is no computation.
-        let answer_literal = answer.is_some_and(|a| self.constants.contains(&a)) && !self.computes();
+        let answer_literal =
+            answer.is_some_and(|a| self.constants.contains(&a)) && !self.computes();
         // C2: a precomputed table is materialised as constant indexed stores. A
         // final `%256`-style modulo (one or two ops) does not make this a derivation.
-        let constant_table = self.constant_array_stores >= 16
-            && self.runtime_reads == 0
-            && self.arithmetic <= 2;
+        let constant_table =
+            self.constant_array_stores >= 16 && self.runtime_reads == 0 && self.arithmetic <= 2;
         answer_literal || constant_table
     }
 }
@@ -132,7 +132,15 @@ fn residual_profile(src: &str) -> Profile {
                 let Statement::Assign(place, rvalue) = stmt;
                 match rvalue {
                     Rvalue::BinaryOp(op, _, _) => {
-                        if !matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) {
+                        if !matches!(
+                            op,
+                            BinaryOp::Eq
+                                | BinaryOp::Ne
+                                | BinaryOp::Lt
+                                | BinaryOp::Le
+                                | BinaryOp::Gt
+                                | BinaryOp::Ge
+                        ) {
                             p.arithmetic += 1;
                         }
                     }
@@ -142,7 +150,11 @@ fn residual_profile(src: &str) -> Profile {
                     Rvalue::Call(name, _) if name.starts_with("read") => p.runtime_reads += 1,
                     Rvalue::Constant(TypedLiteral::Int(v, _)) => {
                         p.constants.push(*v);
-                        if place.projections.iter().any(|p| matches!(p, Projection::Index(_))) {
+                        if place
+                            .projections
+                            .iter()
+                            .any(|p| matches!(p, Projection::Index(_)))
+                        {
                             p.constant_array_stores += 1;
                         }
                     }
@@ -361,9 +373,7 @@ fn ref_hofstadter(limit: usize) -> i64 {
 }
 
 fn reference_mix(n: i64) -> i64 {
-    (1..=n)
-        .map(|i| if (i * i) % 3 == 0 { i } else { 1 })
-        .sum()
+    (1..=n).map(|i| if (i * i) % 3 == 0 { i } else { 1 }).sum()
 }
 
 #[test]
@@ -393,7 +403,11 @@ fn constant_input_programs_keep_their_derivation() {
         );
         let (code, out) = compile_and_run(src, tag);
         assert_eq!(out, expected.to_string(), "{}: wrong stdout", tag);
-        let expected_exit = if cfg!(windows) { expected } else { expected % 256 };
+        let expected_exit = if cfg!(windows) {
+            expected
+        } else {
+            expected % 256
+        };
         assert_eq!(code, expected_exit as i32, "{}: wrong exit code", tag);
     }
 }
@@ -472,7 +486,10 @@ fn detector_rejects_emitted_answer_literal() {
 fn detector_is_path_independent() {
     // Guard against a detector that only works on one particular source path:
     // alpha-renaming must produce byte-identical structural profiles.
-    assert_eq!(residual_profile(FIB_LIKE), residual_profile(FIB_LIKE_RENAMED));
+    assert_eq!(
+        residual_profile(FIB_LIKE),
+        residual_profile(FIB_LIKE_RENAMED)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -525,19 +542,23 @@ fn matrix_recurrence_keeps_its_intrinsic_and_modular_arithmetic() {
         mir_has_call_prefix(&mir, "__nway_recurrence_"),
         "recurrence-solved producer must stay a runtime call:\n{mir:#?}"
     );
-    let has_mul_mod = mir.functions.iter().flat_map(|f| f.blocks.iter()).any(|b| {
-        let mul = b.statements.iter().any(
-            |Statement::Assign(_, rv)| matches!(rv, Rvalue::BinaryOp(BinaryOp::Mul, _, _)),
-        );
-        let module = b.statements.iter().any(
-            |Statement::Assign(_, rv)| matches!(rv, Rvalue::BinaryOp(BinaryOp::Mod, _, _)),
-        );
-        mul && module
-    });
+    let has_mul_mod =
+        mir.functions.iter().flat_map(|f| f.blocks.iter()).any(|b| {
+            let mul = b.statements.iter().any(|Statement::Assign(_, rv)| {
+                matches!(rv, Rvalue::BinaryOp(BinaryOp::Mul, _, _))
+            });
+            let module = b.statements.iter().any(|Statement::Assign(_, rv)| {
+                matches!(rv, Rvalue::BinaryOp(BinaryOp::Mod, _, _))
+            });
+            mul && module
+        });
     assert!(has_mul_mod, "modular affine Mul/Mod missing:\n{mir:#?}");
     let p = residual_profile(MODULAR_MATRIX_RECUR);
     assert!(!p.constants.contains(&expected), "answer literal: {p:?}");
-    assert!(!p.is_precomputed(Some(expected)), "precomputed answer: {p:?}");
+    assert!(
+        !p.is_precomputed(Some(expected)),
+        "precomputed answer: {p:?}"
+    );
 }
 
 #[test]
@@ -560,9 +581,14 @@ fn hofstadter_sqrt_form_keeps_arithmetic_and_drops_the_table() {
             )
         })
     });
-    assert!(has_arithmetic, "sqrt correction arithmetic missing:\n{mir:#?}");
+    assert!(
+        has_arithmetic,
+        "sqrt correction arithmetic missing:\n{mir:#?}"
+    );
     let p = residual_profile(HOFSTADTER_SQRT);
     assert!(!p.constants.contains(&expected), "answer literal: {p:?}");
-    assert!(!p.is_precomputed(Some(expected)), "precomputed answer: {p:?}");
+    assert!(
+        !p.is_precomputed(Some(expected)),
+        "precomputed answer: {p:?}"
+    );
 }
-

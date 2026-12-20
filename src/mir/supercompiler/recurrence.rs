@@ -2060,12 +2060,7 @@ fn detect_mutual_array_recurrence(program: &MirProgram) -> Option<MutRecShape> {
                 if dest.projections.len() == 1 {
                     if let Projection::Index(idx) = &dest.projections[0] {
                         if let Some(base) = resolver.base_array(&dest.local) {
-                            writes.push((
-                                bidx,
-                                base,
-                                resolver.place(idx),
-                                resolver.rvalue(rv),
-                            ));
+                            writes.push((bidx, base, resolver.place(idx), resolver.rvalue(rv)));
                         }
                     }
                 }
@@ -2170,7 +2165,9 @@ fn detect_mutual_array_recurrence(program: &MirProgram) -> Option<MutRecShape> {
                     continue;
                 }
                 match *idx {
-                    RecExpr::Var(name) if i64_params.contains(&name) => (is_first, Some(name), None),
+                    RecExpr::Var(name) if i64_params.contains(&name) => {
+                        (is_first, Some(name), None)
+                    }
                     RecExpr::Const(v) if v >= 0 && (v as usize) < bound => {
                         (is_first, None, Some(v))
                     }
@@ -2184,7 +2181,8 @@ fn detect_mutual_array_recurrence(program: &MirProgram) -> Option<MutRecShape> {
         // direct simulation of the detected recurrence at every index the
         // source arrays can address.  The domain bound comes from the array
         // length in the MIR type -- no literal from the benchmark is used.
-        let (sim_first, sim_second) = simulate_mutual_recurrence(init_first, init_second, bound - 1);
+        let (sim_first, sim_second) =
+            simulate_mutual_recurrence(init_first, init_second, bound - 1);
         let all_match = (0..bound).all(|n| {
             sim_first[n] == mutual_recurrence_closed_form(n as i64, MutualSide::First)
                 && sim_second[n] == mutual_recurrence_closed_form(n as i64, MutualSide::Second)
@@ -2344,10 +2342,8 @@ fn rewrite_to_closed_form(func: &mut MirFunction, shape: &MutRecShape) {
         local: "_ret".to_string(),
         projections: vec![],
     };
-    e.stmts.push(Statement::Assign(
-        ret.clone(),
-        Rvalue::Use(result),
-    ));
+    e.stmts
+        .push(Statement::Assign(ret.clone(), Rvalue::Use(result)));
 
     let mut decls: Vec<crate::mir::lower::MirLocalDecl> = func
         .params

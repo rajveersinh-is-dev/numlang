@@ -8,12 +8,12 @@ use numlang::mir::lower::{lower_program, Rvalue, Statement};
 use numlang::mir::supercompiler::generalize::{
     solve_coupled_2var_recurrence, solve_order2_recurrence, solve_order3_recurrence,
 };
+use numlang::mir::supercompiler::term::{SymTerm, TermInterner};
 use numlang::mir::supercompiler::{
     fold_constant_computation_prefix, supercompile_mir_program, supercompile_mir_program_with_mode,
-    SupercompilerStats, SupercompileMode,
+    SupercompileMode, SupercompilerStats,
 };
 use numlang::mir::Terminator;
-use numlang::mir::supercompiler::term::{SymTerm, TermInterner};
 use numlang::parser::parse;
 use numlang::token::tokenize;
 use numlang::typecheck::typecheck;
@@ -325,9 +325,8 @@ fn test_affine_coupled_recurrence_direct() {
     }
 
     let n4 = interner.intern_int(4);
-    let (sol_a, sol_b) =
-        solve_coupled_2var_recurrence(&sa, &sb, n4, &mut interner)
-            .expect("Failed to solve affine coupled recurrence for n=4");
+    let (sol_a, sol_b) = solve_coupled_2var_recurrence(&sa, &sb, n4, &mut interner)
+        .expect("Failed to solve affine coupled recurrence for n=4");
     if let SymTerm::ConstInt(val_a, _) = interner.get(sol_a) {
         assert_eq!(*val_a, sa[4], "a_4 must match iterative");
     } else {
@@ -379,7 +378,8 @@ fn test_nway_affine_matrix_recurrence_large_n() {
         xi = vec![nx0, nx1];
     }
     let n_term = interner.intern_int(big_n);
-    let res = numlang::mir::supercompiler::recurrence::solve_nway_recurrence(&sys, n_term, &mut interner);
+    let res =
+        numlang::mir::supercompiler::recurrence::solve_nway_recurrence(&sys, n_term, &mut interner);
     assert_eq!(res.len(), 2);
     if let SymTerm::ConstInt(v, _) = interner.get(res[0]) {
         assert_eq!(*v, xi[0], "nway large N component 0 must match iterative");
@@ -519,7 +519,8 @@ fn test_fib_matrix_static_collapse_and_dynamic_correctness() {
     "#;
 
     // Static variant: fib_coupled's loop must collapse to a closed form.
-    let mut static_mir = lower_program(&typecheck(&parse(&tokenize(static_src).unwrap()).unwrap()).unwrap());
+    let mut static_mir =
+        lower_program(&typecheck(&parse(&tokenize(static_src).unwrap()).unwrap()).unwrap());
     let static_stats = supercompile_mir_program(&mut static_mir);
     assert!(
         static_stats.loops_collapsed >= 1,
@@ -534,12 +535,17 @@ fn test_fib_matrix_static_collapse_and_dynamic_correctness() {
 
     // Dynamic variant: the runtime-opaque-bound modular loop must NOT be folded
     // into the unmodded constant. Detect the regression signature directly.
-    let mut dynamic_mir = lower_program(&typecheck(&parse(&tokenize(dynamic_src).unwrap()).unwrap()).unwrap());
+    let mut dynamic_mir =
+        lower_program(&typecheck(&parse(&tokenize(dynamic_src).unwrap()).unwrap()).unwrap());
     supercompile_mir_program(&mut dynamic_mir);
     for func in &dynamic_mir.functions {
         for block in &func.blocks {
             for stmt in &block.statements {
-                if let Statement::Assign(_, Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, _))) = stmt {
+                if let Statement::Assign(
+                    _,
+                    Rvalue::Constant(numlang::typecheck::typed_ast::TypedLiteral::Int(v, _)),
+                ) = stmt
+                {
                     assert_ne!(
                         *v, 102334155000i64,
                         "dynamic fib_matrix must not collapse the modular loop to the unmodded value"
@@ -649,7 +655,10 @@ fn test_constant_array_store_load_fold_generic() {
         stmt_count
     );
 
-    assert_eq!(compile_and_run_supercompiled(src, "const_array_fold_generic"), 40);
+    assert_eq!(
+        compile_and_run_supercompiled(src, "const_array_fold_generic"),
+        40
+    );
 }
 
 #[test]
@@ -727,22 +736,25 @@ fn test_constant_sliding_window_with_dead_branch_backedges_folds() {
         .blocks
         .iter()
         .find(|b| {
-            b.statements.iter().any(|s| {
-                matches!(s, Statement::Assign(_, Rvalue::Call(name, _)) if name == "println")
-            })
+            b.statements.iter().any(
+                |s| matches!(s, Statement::Assign(_, Rvalue::Call(name, _)) if name == "println"),
+            )
         })
         .expect("println block must exist");
     // Before the fix the entry branched into the first loop header because a
     // never-taken branch arm had a back-edge into the symbolic prefix.
     assert_eq!(
         main.blocks[0].terminator,
-        Terminator::Branch { target: print_block.id.clone() },
+        Terminator::Branch {
+            target: print_block.id.clone()
+        },
         "entry must jump straight to the observable call after folding"
     );
     assert!(
-        main.blocks[0].statements.iter().any(|s| {
-            matches!(s, Statement::Assign(_, Rvalue::Constant(_)))
-        }),
+        main.blocks[0]
+            .statements
+            .iter()
+            .any(|s| { matches!(s, Statement::Assign(_, Rvalue::Constant(_))) }),
         "entry must contain concrete live-out assignments"
     );
 
@@ -760,13 +772,24 @@ fn test_constant_sliding_window_with_dead_branch_backedges_folds() {
         while k < span {
             let v = vals[(pos + k) as usize];
             s += v;
-            if v < low { low = v; }
-            if v > high { high = v; }
+            if v < low {
+                low = v;
+            }
+            if v > high {
+                high = v;
+            }
             k += 1;
         }
         let score = high - low + s % 5;
-        if pos % rate == 0 { total += score; } else { total += score / 2; }
+        if pos % rate == 0 {
+            total += score;
+        } else {
+            total += score / 2;
+        }
         pos += 1;
     }
-    assert_eq!(compile_and_run_supercompiled(src, "const_sliding_window_fold"), (total % 128) as i32);
+    assert_eq!(
+        compile_and_run_supercompiled(src, "const_sliding_window_fold"),
+        (total % 128) as i32
+    );
 }

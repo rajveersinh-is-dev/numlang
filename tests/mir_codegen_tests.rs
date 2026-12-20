@@ -183,7 +183,9 @@ fn test_mir_supercompiler_explicit_pipeline() {
 #[test]
 fn test_mir_codegen_unsupported_rvalue_returns_structured_error() {
     use numlang::codegen::compile_mir_to_obj;
-    use numlang::mir::lower::{MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement};
+    use numlang::mir::lower::{
+        MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement,
+    };
     use numlang::mir::{BasicBlockId, Place, Terminator};
     use numlang::typecheck::types::Type;
 
@@ -235,7 +237,9 @@ fn test_mir_codegen_unsupported_rvalue_returns_structured_error() {
 #[test]
 fn test_llvm_mir_codegen_unsupported_rvalue_returns_structured_error() {
     use numlang::codegen::llvm_backend::{LlvmCompiler, OptLevel};
-    use numlang::mir::lower::{MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement};
+    use numlang::mir::lower::{
+        MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement,
+    };
     use numlang::mir::{BasicBlockId, Place, Terminator};
     use numlang::typecheck::types::Type;
 

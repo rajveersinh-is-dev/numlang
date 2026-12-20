@@ -938,25 +938,23 @@ fn test_supercompiler_showdown() {
 
         // 5. GHC Haskell (ghc -O2). Only benchmarks with a registered .hs source are
         // evaluable; a missing source is NOT_INSTALLED, never a fabricated measurement.
-        let ghc_opt_status = if competitors["GHC-O2"].installed
-            && !spec.hs_rel.is_empty()
-            && hs_src.is_file()
-        {
-            let hs_exe = test_dir.join(format!("{}_hs.exe", spec.id));
-            match compile_ghc(&hs_src, &hs_exe) {
-                Ok(_) => measure_binary(
-                    &hs_exe,
-                    spec.expected_exit,
-                    expected_output,
-                    spec.runtime_arg,
-                    warmup_rounds,
-                    measure_rounds,
-                ),
-                Err(e) => RunStatus::CompileFailed(e),
-            }
-        } else {
-            RunStatus::NotInstalled
-        };
+        let ghc_opt_status =
+            if competitors["GHC-O2"].installed && !spec.hs_rel.is_empty() && hs_src.is_file() {
+                let hs_exe = test_dir.join(format!("{}_hs.exe", spec.id));
+                match compile_ghc(&hs_src, &hs_exe) {
+                    Ok(_) => measure_binary(
+                        &hs_exe,
+                        spec.expected_exit,
+                        expected_output,
+                        spec.runtime_arg,
+                        warmup_rounds,
+                        measure_rounds,
+                    ),
+                    Err(e) => RunStatus::CompileFailed(e),
+                }
+            } else {
+                RunStatus::NotInstalled
+            };
 
         // 6. HOSC Supercompiler
         let hosc_sc_status = RunStatus::NotInstalled;

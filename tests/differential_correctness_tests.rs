@@ -213,8 +213,15 @@ fn main() -> i64 {
 "#;
     let norm = run_numlang_code(code, false);
     let sc = run_numlang_code(code, true);
-    assert_eq!(norm, sc, "seed 178 regression diverged: norm={norm:?} sc={sc:?}");
-    assert_eq!(norm, Some(252), "seed 178 regression wrong result: {norm:?}");
+    assert_eq!(
+        norm, sc,
+        "seed 178 regression diverged: norm={norm:?} sc={sc:?}"
+    );
+    assert_eq!(
+        norm,
+        Some(252),
+        "seed 178 regression wrong result: {norm:?}"
+    );
 }
 
 #[test]

@@ -2,7 +2,9 @@
 
 use numlang::codegen::compile_mir_to_obj;
 use numlang::codegen::linker::link_executable;
-use numlang::mir::lower::{MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement};
+use numlang::mir::lower::{
+    MirBasicBlock, MirFunction, MirLocalDecl, MirProgram, Rvalue, Statement,
+};
 use numlang::mir::supercompiler::compact::compact_mir_function;
 use numlang::mir::{BasicBlockId, Place, Terminator};
 use numlang::typecheck::typed_ast::TypedLiteral;

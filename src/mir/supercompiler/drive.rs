@@ -1382,8 +1382,7 @@ impl<'a> SupercompilerDriver<'a> {
                 // same runtime-input guard as ordinary call inlining.
                 let mut cycle_res = None;
                 if self.config.inline_calls {
-                    if let Some(cycle_start) =
-                        self.call_stack.iter().position(|(s, _)| s == callee)
+                    if let Some(cycle_start) = self.call_stack.iter().position(|(s, _)| s == callee)
                     {
                         let cycle: Vec<String> = self.call_stack[cycle_start..]
                             .iter()
@@ -2622,8 +2621,7 @@ impl<'a> SupercompilerDriver<'a> {
                     // verified linear-mod closed form.
                     let looks_purely_linear = loop_has_mod
                         && samples.windows(2).all(|w| {
-                            w[1].wrapping_sub(w[0])
-                                == samples[1].wrapping_sub(samples[0])
+                            w[1].wrapping_sub(w[0]) == samples[1].wrapping_sub(samples[0])
                         });
                     if looks_purely_linear {
                         continue;

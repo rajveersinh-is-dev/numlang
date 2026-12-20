@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use numlang::compiler::{distill_and_optimize, CompilerConfig};
 use numlang::mir::lower::{lower_program, MirProgram, Statement};
-use numlang::mir::Projection;
 use numlang::mir::supercompiler::{supercompile_mir_program, SupercompilerStats};
+use numlang::mir::Projection;
 use numlang::parser::parse;
 use numlang::token::tokenize;
 use numlang::typecheck::typecheck;
@@ -169,11 +169,20 @@ fn specialization_is_equivalent_for_generic_programs() {
         let (mir, stats) = specialize_with_stats(Path::new(path));
         let actual_blocks = mir.functions.iter().map(|f| f.blocks.len()).sum::<usize>();
         assert_eq!(stats.nodes_explored, nodes, "{label} nodes_explored");
-        assert_eq!(stats.branches_pruned, branches_pruned, "{label} branches_pruned");
-        assert_eq!(stats.loops_collapsed, loops_collapsed, "{label} loops_collapsed");
+        assert_eq!(
+            stats.branches_pruned, branches_pruned,
+            "{label} branches_pruned"
+        );
+        assert_eq!(
+            stats.loops_collapsed, loops_collapsed,
+            "{label} loops_collapsed"
+        );
         assert_eq!(stats.knots_tied, knots_tied, "{label} knots_tied");
         assert_eq!(stats.calls_inlined, calls_inlined, "{label} calls_inlined");
-        assert_eq!(stats.sc_bce_eliminated, sc_bce_eliminated, "{label} sc_bce_eliminated");
+        assert_eq!(
+            stats.sc_bce_eliminated, sc_bce_eliminated,
+            "{label} sc_bce_eliminated"
+        );
         assert_eq!(actual_blocks, blocks, "{label} residual blocks");
         assert_eq!(
             residual_fingerprint(&mir),
@@ -187,10 +196,7 @@ fn specialization_is_equivalent_for_generic_programs() {
 fn profile_append3_and_expr_eval() {
     for (label, path) in [
         ("append3", "bench/showdown/numlang/append3.nl"),
-        (
-            "expr_eval",
-            "bench/showdown/extended/numlang/expr_eval.nl",
-        ),
+        ("expr_eval", "bench/showdown/extended/numlang/expr_eval.nl"),
     ] {
         eprintln!("[profile-test] ==== {label} ====");
         let mir = specialize(Path::new(path));
@@ -206,10 +212,7 @@ fn profile_append3_and_expr_eval() {
 fn report_array_write_distribution() {
     for (label, path) in [
         ("append3", "bench/showdown/numlang/append3.nl"),
-        (
-            "expr_eval",
-            "bench/showdown/extended/numlang/expr_eval.nl",
-        ),
+        ("expr_eval", "bench/showdown/extended/numlang/expr_eval.nl"),
     ] {
         let mut typed = load_typed(Path::new(path));
         let config = CompilerConfig {

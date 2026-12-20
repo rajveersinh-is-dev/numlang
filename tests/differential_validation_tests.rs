@@ -28,7 +28,9 @@ use numlang::mir::lower::lower_program;
 use numlang::parser::parse;
 use numlang::testing::gen::{generate_well_typed_program, GenConfig};
 use numlang::testing::lean_bridge::eval_with_lean_model;
-use numlang::testing::oracle::{evaluate_program, exit_code_is_truncated, exit_code_of, OracleResult};
+use numlang::testing::oracle::{
+    evaluate_program, exit_code_is_truncated, exit_code_of, OracleResult,
+};
 use numlang::token::tokenize;
 use numlang::typecheck::typecheck;
 

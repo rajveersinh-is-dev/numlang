@@ -38,7 +38,9 @@ fn default_format_version() -> String {
 /// with a different one, so these flags are hashed into the L2 filename and
 /// compared during every lookup. All fields default to `false` so cache files
 /// written before this field existed still deserialize cleanly.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct FeatureFlags {
     #[serde(default)]
     pub llvm_backend: bool,

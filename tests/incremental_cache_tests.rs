@@ -558,7 +558,10 @@ fn test_cross_feature_flag_invalidation() {
     let key_a = CacheKey::new("flagged_fn", "same-hash", "generic").with_feature_flags(flags_a);
     let key_b = CacheKey::new("flagged_fn", "same-hash", "generic").with_feature_flags(flags_b);
 
-    assert_ne!(key_a, key_b, "different feature flags must change key equality");
+    assert_ne!(
+        key_a, key_b,
+        "different feature flags must change key equality"
+    );
     assert_ne!(key_a.composite_hash(), key_b.composite_hash());
     assert_ne!(cache.key_to_path(&key_a), cache.key_to_path(&key_b));
 
@@ -582,10 +585,20 @@ fn test_cross_feature_flag_invalidation() {
 
     // Function-level invalidation removes every feature-flag variant.
     let removed = fresh.invalidate_function("flagged_fn");
-    assert!(removed >= 2, "both flag variants must be invalidated, got {}", removed);
+    assert!(
+        removed >= 2,
+        "both flag variants must be invalidated, got {}",
+        removed
+    );
     let verifier = SpecializationCache::open(&tmp);
-    assert!(verifier.lookup(&key_a).is_none(), "flags-a entry must be gone from L2");
-    assert!(verifier.lookup(&key_b).is_none(), "flags-b entry must be gone from L2");
+    assert!(
+        verifier.lookup(&key_a).is_none(),
+        "flags-a entry must be gone from L2"
+    );
+    assert!(
+        verifier.lookup(&key_b).is_none(),
+        "flags-b entry must be gone from L2"
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -611,8 +624,11 @@ fn test_legacy_cache_entry_deserializes_as_stale() {
         key_obj.remove("format_version");
         key_obj.remove("feature_flags");
     }
-    fs::write(&path, serde_json::to_string(&value).expect("serialize legacy"))
-        .expect("write legacy entry");
+    fs::write(
+        &path,
+        serde_json::to_string(&value).expect("serialize legacy"),
+    )
+    .expect("write legacy entry");
 
     assert!(
         cache.lookup(&key).is_none(),
