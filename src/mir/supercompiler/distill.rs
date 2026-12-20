@@ -5771,6 +5771,16 @@ fn acc_find_loop(func: &MirFunction) -> Option<AccLoopPlan> {
             {
                 continue;
             }
+            // A projected destination is a store (e.g. a[i] = v).  Replacing the
+            // loop with a scalar plan would drop it, so reject such loops.
+            if body
+                .statements
+                .iter()
+                .chain(h.statements.iter())
+                .any(|Statement::Assign(dest, _)| !dest.projections.is_empty())
+            {
+                continue;
+            }
             let hdefs = acc_defs_in(h);
             let bdefs = acc_defs_in(body);
             let forbidden = acc_forbidden(h, body);
