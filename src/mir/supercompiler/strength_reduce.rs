@@ -490,7 +490,15 @@ fn alloc_temp(
 fn rvalue_has_side_effects(rval: &Rvalue) -> bool {
     matches!(
         rval,
-        Rvalue::Call(_, _) | Rvalue::Load(_) | Rvalue::Alloc(_) | Rvalue::Thunk { .. }
+        Rvalue::Call(_, _)
+            | Rvalue::Load(_)
+            | Rvalue::Alloc(_)
+            | Rvalue::Thunk { .. }
+            // Division/remainder may trap (zero divisor, i64::MIN / -1), and a
+            // trap is observable even when the result is unused.  Conservatively
+            // never delete them; the codegen backend can still remove a
+            // duplicate via value numbering.
+            | Rvalue::BinaryOp(BinaryOp::Div | BinaryOp::Mod, _, _)
     )
 }
 

@@ -859,7 +859,6 @@ fn test_randomized_differential_fuzz() {
 /// The `acc`-escaping variant (return `acc`) traps in both configurations,
 /// confirming the cycle removal is the culprit rather than generic DCE.
 #[test]
-#[ignore = "pre-existing supercompiler trap-elision divergence, reproduced at 99dbcf4"]
 fn test_known_supercompiler_trap_elision_divergence() {
     let code = r#"
 fn kernel(n: i64, z: i64) -> i64 {

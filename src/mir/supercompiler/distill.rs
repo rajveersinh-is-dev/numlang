@@ -6824,14 +6824,14 @@ fn dead_read_mine_term(t: &Terminator, out: &mut HashSet<String>) {
 }
 
 fn dead_read_is_removable(rv: &Rvalue) -> bool {
-    matches!(
-        rv,
-        Rvalue::Use(_)
-            | Rvalue::Constant(_)
-            | Rvalue::BinaryOp(..)
-            | Rvalue::UnaryOp(..)
-            | Rvalue::Select(..)
-    ) || matches!(rv, Rvalue::Call(name, args) if name == "read_i64" && args.is_empty())
+    match rv {
+        Rvalue::Use(_) | Rvalue::Constant(_) | Rvalue::UnaryOp(..) | Rvalue::Select(..) => true,
+        // Division/remainder may trap, and a trap is observable even when the
+        // result is unused, so they are never removable as dead code.
+        Rvalue::BinaryOp(op, _, _) => !matches!(op, BinaryOp::Div | BinaryOp::Mod),
+        Rvalue::Call(name, args) => name == "read_i64" && args.is_empty(),
+        _ => false,
+    }
 }
 
 /// Removes dead `read_i64` calls (and pure scalar assignments that became dead

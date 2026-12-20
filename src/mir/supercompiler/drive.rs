@@ -3,7 +3,7 @@ use std::fmt;
 use std::time::Instant;
 
 use super::generalize::{
-    solve_coupled_2var_recurrence, solve_recurrence, solve_recurrence_without_linear_rec,
+    solve_coupled_2var_recurrence, solve_recurrence, solve_recurrence_modular,
 };
 use super::state::{Interval, SymbolicState};
 use super::term::{SymTerm, SymTermId, TermInterner};
@@ -579,7 +579,22 @@ impl<'a> SupercompilerDriver<'a> {
                 _ => false,
             };
             self.drive_statement(stmt, &mut working_state);
-            if is_impure {
+            // A division/remainder can trap at run time.  Its result may be
+            // unused in the residual, but the trap is observable, so it must be
+            // preserved like a side effect.  A strictly positive constant
+            // divisor cannot trap (it is neither zero nor -1).
+            let is_trapping = match stmt {
+                Statement::Assign(_, Rvalue::BinaryOp(BinaryOp::Div | BinaryOp::Mod, _, rhs)) => {
+                    match working_state.get_value(rhs) {
+                        Some(t) => {
+                            !matches!(self.interner.get(t), SymTerm::ConstInt(v, _) if *v > 0)
+                        }
+                        None => true,
+                    }
+                }
+                _ => false,
+            };
+            if is_impure || is_trapping {
                 let Statement::Assign(dest, _) = stmt;
                 if let Some(t) = working_state.get_value(dest) {
                     self.nodes[node_id.0].side_effects.push(t);
@@ -1959,6 +1974,10 @@ impl<'a> SupercompilerDriver<'a> {
     ) -> RecurrenceResult {
         // If the loop contains array writes, we cannot collapse it to a scalar closed form
         let mut loop_has_mod = false;
+        // Locals whose value is reduced modulo `loop_modulus` in the loop, when
+        // every modular reduction in the loop uses the same positive constant.
+        let mut modded_locals: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut loop_modulus: Option<i64> = None;
         if let Some(blocks) = self.natural_loops.get(&curr.block) {
             let loop_has_array_writes = blocks.iter().any(|b_id| {
                 if let Some(b) = self.block_map.get(b_id) {
@@ -1975,6 +1994,47 @@ impl<'a> SupercompilerDriver<'a> {
             if loop_has_array_writes {
                 return RecurrenceResult::UnsolvableNoPattern;
             }
+
+            // A division/remainder in the loop body can trap.  Collapsing the
+            // loop to a closed form would discard the trap, so refuse unless
+            // every such divisor is a single-assignment strictly positive
+            // constant (which can neither be zero nor -1).
+            let mut defs: HashMap<String, (usize, Option<i64>)> = HashMap::new();
+            for b_id in blocks {
+                if let Some(b) = self.block_map.get(b_id) {
+                    for stmt in &b.statements {
+                        let Statement::Assign(dest, rv) = stmt;
+                        if !dest.projections.is_empty() {
+                            continue;
+                        }
+                        let entry = defs.entry(dest.local.clone()).or_insert((0, None));
+                        entry.0 += 1;
+                        if let Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
+                            v,
+                            _,
+                        )) = rv
+                        {
+                            entry.1 = Some(*v);
+                        } else {
+                            entry.1 = None;
+                        }
+                    }
+                }
+            }
+            let loop_has_unsafe_div = blocks.iter().any(|b_id| {
+                self.block_map.get(b_id).is_some_and(|b| {
+                    b.statements.iter().any(|stmt| match stmt {
+                        Statement::Assign(
+                            _,
+                            Rvalue::BinaryOp(BinaryOp::Div | BinaryOp::Mod, _, rhs),
+                        ) => !matches!(defs.get(&rhs.local), Some((1, Some(v))) if *v > 0),
+                        _ => false,
+                    })
+                })
+            });
+            if loop_has_unsafe_div {
+                return RecurrenceResult::UnsolvableNoPattern;
+            }
             loop_has_mod = blocks.iter().any(|b_id| {
                 if let Some(b) = self.block_map.get(b_id) {
                     b.statements.iter().any(|stmt| {
@@ -1987,6 +2047,31 @@ impl<'a> SupercompilerDriver<'a> {
                     false
                 }
             });
+            // When every reduction in the loop uses one positive constant, a
+            // solved value can be reduced with it.  The n-way solver fits an
+            // exact integer recurrence whose result is congruent to the true
+            // residue modulo that constant, so reducing the result is sound
+            // (and omitting it is not).
+            let mut moduli: std::collections::HashSet<i64> = std::collections::HashSet::new();
+            for b_id in blocks {
+                if let Some(b) = self.block_map.get(b_id) {
+                    for stmt in &b.statements {
+                        if let Statement::Assign(dest, Rvalue::BinaryOp(BinaryOp::Mod, _, rhs)) =
+                            stmt
+                        {
+                            if let Some((1, Some(m))) = defs.get(&rhs.local) {
+                                if *m > 0 {
+                                    moduli.insert(*m);
+                                    modded_locals.insert(dest.local.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if moduli.len() == 1 {
+                loop_modulus = moduli.iter().next().copied();
+            }
         }
 
         let mut solved_state = curr.clone();
@@ -2199,11 +2284,20 @@ impl<'a> SupercompilerDriver<'a> {
             } else {
                 3
             };
-            if history.len() >= min_samples {
+            // Same trap as in the accumulator path: under a modular reduction a
+            // short wrap-free history looks purely linear, and solving it would
+            // emit an unbounded `s0 + n*C` that drops the modulus.  Defer to the
+            // modular passes instead.
+            let looks_purely_linear = loop_has_mod
+                && history.len() >= 2
+                && history
+                    .windows(2)
+                    .all(|w| w[1].wrapping_sub(w[0]) == history[1].wrapping_sub(history[0]));
+            if !looks_purely_linear && history.len() >= min_samples {
                 // Under a modular reduction the history values are residues;
                 // only forms that carry their own modulus are safe to derive.
                 let solved = if loop_has_mod {
-                    solve_recurrence_without_linear_rec(&history, n_term, &mut self.interner)
+                    solve_recurrence_modular(&history, n_term, &mut self.interner)
                 } else {
                     solve_recurrence(&history, n_term, &mut self.interner)
                 };
@@ -2221,7 +2315,11 @@ impl<'a> SupercompilerDriver<'a> {
         }
 
         let mut nway_solved = false;
-        if unsolved_places.len() >= 3 {
+        // Sample-fitted system solvers assume exact integer arithmetic.  In a
+        // modular loop their result is only usable when it is reduced by the
+        // loop's modulus afterwards (applied below); otherwise skip them.
+        let nway_allowed = !loop_has_mod || loop_modulus.is_some();
+        if nway_allowed && unsolved_places.len() >= 3 {
             let trajectories: Vec<Vec<i64>> =
                 unsolved_places.iter().map(|(_, h)| h.clone()).collect();
             if let Some(sys) =
@@ -2233,7 +2331,9 @@ impl<'a> SupercompilerDriver<'a> {
                     &mut self.interner,
                 );
                 for (idx, (ref p, _)) in unsolved_places.iter().enumerate() {
-                    solved_state.set_value(p.clone(), terms[idx]);
+                    let solved =
+                        self.reduce_solved_mod(terms[idx], &p.local, loop_modulus, &modded_locals);
+                    solved_state.set_value(p.clone(), solved);
                     solved_places.insert(p.local.clone());
                 }
                 any_solved = true;
@@ -2258,7 +2358,13 @@ impl<'a> SupercompilerDriver<'a> {
                                 );
                             for (t_idx, &u_idx) in combo.iter().enumerate() {
                                 let (ref p, _) = unsolved_places[u_idx];
-                                solved_state.set_value(p.clone(), terms[t_idx]);
+                                let solved = self.reduce_solved_mod(
+                                    terms[t_idx],
+                                    &p.local,
+                                    loop_modulus,
+                                    &modded_locals,
+                                );
+                                solved_state.set_value(p.clone(), solved);
                                 solved_places.insert(p.local.clone());
                             }
                             any_solved = true;
@@ -2270,7 +2376,7 @@ impl<'a> SupercompilerDriver<'a> {
             }
         }
 
-        if !nway_solved && unsolved_places.len() >= 2 {
+        if nway_allowed && !nway_solved && unsolved_places.len() >= 2 {
             let n = unsolved_places.len();
             for i in 0..n {
                 for j in (i + 1)..n {
@@ -2279,8 +2385,24 @@ impl<'a> SupercompilerDriver<'a> {
                     if let Some((term_a, term_b)) =
                         solve_coupled_2var_recurrence(hist_a, hist_b, n_term, &mut self.interner)
                     {
-                        solved_state.set_value(p_a.clone(), term_a);
-                        solved_state.set_value(p_b.clone(), term_b);
+                        solved_state.set_value(
+                            p_a.clone(),
+                            self.reduce_solved_mod(
+                                term_a,
+                                &p_a.local,
+                                loop_modulus,
+                                &modded_locals,
+                            ),
+                        );
+                        solved_state.set_value(
+                            p_b.clone(),
+                            self.reduce_solved_mod(
+                                term_b,
+                                &p_b.local,
+                                loop_modulus,
+                                &modded_locals,
+                            ),
+                        );
                         solved_places.insert(p_a.local.clone());
                         solved_places.insert(p_b.local.clone());
                         any_solved = true;
@@ -2296,8 +2418,24 @@ impl<'a> SupercompilerDriver<'a> {
                             n_term,
                             &mut self.interner,
                         );
-                        solved_state.set_value(p_a.clone(), terms[0]);
-                        solved_state.set_value(p_b.clone(), terms[1]);
+                        solved_state.set_value(
+                            p_a.clone(),
+                            self.reduce_solved_mod(
+                                terms[0],
+                                &p_a.local,
+                                loop_modulus,
+                                &modded_locals,
+                            ),
+                        );
+                        solved_state.set_value(
+                            p_b.clone(),
+                            self.reduce_solved_mod(
+                                terms[1],
+                                &p_b.local,
+                                loop_modulus,
+                                &modded_locals,
+                            ),
+                        );
                         solved_places.insert(p_a.local.clone());
                         solved_places.insert(p_b.local.clone());
                         any_solved = true;
@@ -2653,7 +2791,7 @@ impl<'a> SupercompilerDriver<'a> {
                         continue;
                     }
                     let solved = if loop_has_mod {
-                        solve_recurrence_without_linear_rec(samples, n_term, &mut self.interner)
+                        solve_recurrence_modular(samples, n_term, &mut self.interner)
                     } else {
                         solve_recurrence(samples, n_term, &mut self.interner)
                     };
@@ -2927,6 +3065,36 @@ impl<'a> SupercompilerDriver<'a> {
             &self.program_funcs,
             &mut self.interner,
         )
+    }
+
+    /// Reduces a solved accumulator modulo the loop's modulus, when that
+    /// accumulator is the destination of the loop's modular reduction.
+    ///
+    /// The n-way solver fits an exact integer recurrence; its result is
+    /// congruent to the true loop value modulo the loop's constant, so the
+    /// residue must be taken before it replaces the accumulator.
+    fn reduce_solved_mod(
+        &mut self,
+        term: SymTermId,
+        local: &str,
+        loop_modulus: Option<i64>,
+        modded_locals: &std::collections::HashSet<String>,
+    ) -> SymTermId {
+        let Some(m) = loop_modulus else {
+            return term;
+        };
+        if !modded_locals.contains(local) {
+            return term;
+        }
+        let m_term = self.interner.intern_int(m);
+        let rem = self
+            .interner
+            .intern_binary(BinaryOp::Mod, term, m_term, Type::I64);
+        let plus = self
+            .interner
+            .intern_binary(BinaryOp::Add, rem, m_term, Type::I64);
+        self.interner
+            .intern_binary(BinaryOp::Mod, plus, m_term, Type::I64)
     }
 
     /// Memoized [`TermInterner::is_safe_to_speculate`] for this drive.
