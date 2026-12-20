@@ -176,24 +176,159 @@ pub fn supercompile_mir_program_parallel(
     objective: &str,
     num_threads: usize,
 ) -> SupercompilerStats {
-    let threads_count = crate::resource::worker_count(num_threads, program.functions.len());
-
-    // If small number of functions, use standard path
-    if program.functions.len() <= 1 || threads_count <= 1 {
-        return super::supercompile_mir_program_with_mode(program, mode, objective);
-    }
-
-    let program_funcs_snapshot = Arc::new(program.functions.clone());
-    let funcs = std::mem::take(&mut program.functions);
-
-    let (processed, stats) = supercompile_mir_functions_work_stealing(
-        funcs,
-        program_funcs_snapshot,
+    // The production Pass-2 driver already contains both the sequential and
+    // parallel paths, the shared acceptance gate and the resource clamp, so
+    // this legacy entry point is a thin delegate.
+    super::supercompile_mir_program_with_cache_and_threads(
+        program,
         mode,
         objective,
-        threads_count,
-    );
+        false,
+        None,
+        num_threads,
+    )
+}
 
-    program.functions = processed;
-    stats
+/// Resolves how many workers a parallel map may actually use.
+///
+/// Returns `1` when no parallelism was requested (`requested == 0`), when
+/// profiling is active (the supercompiler profile is thread-local, so work
+/// must stay on the caller thread), or when there is nothing to parallelise
+/// (`work_items <= 1`).  Otherwise the request is clamped by the process-wide
+/// resource budget via [`crate::resource::worker_count`].
+pub fn resolve_worker_count(requested: usize, work_items: usize, profiling: bool) -> usize {
+    if requested == 0 || profiling || work_items <= 1 {
+        1
+    } else {
+        crate::resource::worker_count(requested, work_items)
+    }
+}
+
+/// Maps `f` over `items` on at most `workers` scoped threads and returns the
+/// results in input order.
+///
+/// `workers <= 1` (or a single item) runs inline on the caller thread, which
+/// keeps thread-local state and stack behaviour identical to the sequential
+/// path.  A worker panic is re-raised on the caller after every worker has
+/// been joined, matching sequential panic semantics.
+pub fn parallel_map_ordered<T, R, F>(items: Vec<T>, workers: usize, f: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    F: Fn(usize, T) -> R + Sync,
+{
+    let total = items.len();
+    let workers = workers.max(1).min(total.max(1));
+    if workers == 1 {
+        return items
+            .into_iter()
+            .enumerate()
+            .map(|(idx, item)| f(idx, item))
+            .collect();
+    }
+
+    let queue = Mutex::new(items.into_iter().enumerate().collect::<VecDeque<_>>());
+    let slots: Mutex<Vec<Option<R>>> = Mutex::new((0..total).map(|_| None).collect());
+    let f = &f;
+
+    let panic_payload = thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let queue = &queue;
+            let slots = &slots;
+            handles.push(scope.spawn(move || loop {
+                let next = match queue.lock() {
+                    Ok(mut q) => q.pop_front(),
+                    Err(poisoned) => poisoned.into_inner().pop_front(),
+                };
+                let Some((idx, item)) = next else {
+                    break;
+                };
+                let value = f(idx, item);
+                match slots.lock() {
+                    Ok(mut slots) => slots[idx] = Some(value),
+                    Err(poisoned) => poisoned.into_inner()[idx] = Some(value),
+                }
+            }));
+        }
+        let mut payload = None;
+        for handle in handles {
+            if let Err(err) = handle.join() {
+                payload.get_or_insert(err);
+            }
+        }
+        payload
+    });
+
+    if let Some(payload) = panic_payload {
+        std::panic::resume_unwind(payload);
+    }
+
+    let slots = match slots.into_inner() {
+        Ok(slots) => slots,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    // Every queued item is popped exactly once and a panic would already have
+    // been resumed, so no slot can be empty here.
+    let mapped: Vec<R> = slots.into_iter().flatten().collect();
+    debug_assert_eq!(mapped.len(), total);
+    mapped
+}
+
+#[cfg(test)]
+mod ordered_parallel_tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    #[test]
+    fn preserves_input_order() {
+        let out = parallel_map_ordered((0..100).collect(), 4, |_, v| v * 2);
+        assert_eq!(out, (0..100).map(|v| v * 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn caps_worker_threads() {
+        let ids: Mutex<HashSet<std::thread::ThreadId>> = Mutex::new(HashSet::new());
+        let out = parallel_map_ordered((0..100).collect(), 4, |_, v| {
+            ids.lock().unwrap().insert(std::thread::current().id());
+            v
+        });
+        assert_eq!(out.len(), 100);
+        let count = ids.lock().unwrap().len();
+        assert!((1..=4).contains(&count), "used {count} threads");
+    }
+
+    #[test]
+    fn single_worker_runs_inline() {
+        let caller = std::thread::current().id();
+        let out = parallel_map_ordered(vec![1, 2, 3], 1, |_, v| {
+            assert_eq!(std::thread::current().id(), caller);
+            v + 1
+        });
+        assert_eq!(out, vec![2, 3, 4]);
+    }
+
+    #[test]
+    #[should_panic(expected = "boom")]
+    fn propagates_worker_panic() {
+        let _ = parallel_map_ordered((0..10).collect(), 4, |_, v| {
+            if v == 3 {
+                panic!("boom");
+            }
+            v
+        });
+    }
+
+    #[test]
+    fn resolve_worker_count_respects_sequential_cases() {
+        // No request, profiling, and a single work item all stay sequential.
+        assert_eq!(resolve_worker_count(0, 100, false), 1);
+        assert_eq!(resolve_worker_count(8, 100, true), 1);
+        assert_eq!(resolve_worker_count(1, 100, false), 1);
+        // An explicit request is still bounded by the global resource budget.
+        assert!(
+            resolve_worker_count(1000, 100, false) <= crate::resource::global().max_worker_threads
+        );
+    }
 }

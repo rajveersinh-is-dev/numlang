@@ -4267,7 +4267,12 @@ fn collect_free_variables(expr: &Expr, free: &mut Vec<String>) {
             collect_free_variables(left, free);
             collect_free_variables(right, free);
         }
-        Expr::Call { args, .. } => {
+        Expr::Call { callee, args, .. } => {
+            // A callee may be a function-typed *variable* (an indirect call),
+            // in which case it is a free variable exactly like an argument.
+            // Top-level function names, builtins and constructors are dropped
+            // later because they do not resolve through `lookup_variable`.
+            free.push(callee.clone());
             for arg in args {
                 collect_free_variables(arg, free);
             }

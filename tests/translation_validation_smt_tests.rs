@@ -936,7 +936,6 @@ fn test_smt_division_and_remainder_semantics() {
 }
 
 #[test]
-#[ignore = "in-tree DPLL has no clause learning and exhausts its 250k-node budget on 64-bit bit-blasted division; needs a CDCL core (see .agent/RESEARCH_BACKLOG.md)"]
 fn test_smt_division_and_remainder_semantics_64bit() {
     assert_division_identities_symbolically(64);
 }

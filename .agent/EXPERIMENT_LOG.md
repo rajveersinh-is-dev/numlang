@@ -177,3 +177,39 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Finding: the DPLL has no learning; 64-bit bit-blasted division is intractable. The bit-blaster is also not width-general (at width 8 it returned a spurious counterexample for a valid identity), so lowering the width would not be sound.
 - Change: zero-divisor identities proved symbolically at 64 bits (fast); reconstruction identity checked concretely over 64-bit edge cases; symbolic 64-bit reconstruction kept as a documented ignored test.
 - Evidence: test finishes in 0.14s, 1 passed + 1 ignored.
+
+## E-024: Full-suite triage (partial but near-complete run)
+
+- Log: %TEMP%\numlang_test_full5.log; 113 test binaries completed, 658 tests passed, 1 failed.
+- The single failure `specialization_is_equivalent_for_generic_programs` was independently reproduced on unmodified master (isolated worktree), so it is pre-existing, not caused by this branch.
+- Validator subagent final: 13/14 non-ignored SMT tests individually passed; `test_closed_form_wrong_divisor_mutants_rejected` is intractable in the in-tree DPLL (also >45 min on baseline).
+- Remaining unrun binaries are the alphabetically-later ones (true_futamura_projections, typecheck, unsigned_type, wave1, wave2, while_unroll, zero_rem, doc tests); wave1 8/8, wave2 7/7 and typecheck 9/9 were verified separately.
+- The run itself was terminated (EXIT=-1) before the final summary; this is recorded, not hidden.
+
+## E-025: CDCL SAT core
+
+- Problem: chronological DPLL without learning could not decide 64-bit bit-blasted
+  division obligations (>45 min for one closed-form mutant test).
+- Change: new cdcl.rs (watched literals, 1UIP learning, VSIDS, restarts, budget ->
+  Unknown), validator uses it by default; DPLL kept for differential tests.
+- Evidence: cdcl_tests 6/6 (400 CNFs vs exhaustive truth tables, 0 wrong UNSAT;
+  250 CNFs agree with DPLL), translation_validation_smt_tests 14 passed / 0 failed /
+  2 ignored in 19.5 s, both closed-form mutants pass, 64-bit division tests pass
+  (0.82 s) and are no longer ignored, polyhedral 5/5, fmt/clippy clean.
+- Honest limitation: canonical pigeonhole is still faster under the old DPLL heuristic;
+  random 3-SAT n=100/m=440 shows CDCL ~200x faster.
+
+## E-026: Reverse simulation direction (equivalence)
+
+- Before: only refinement (res ? orig) was proved, so a residual that deleted a
+  behaviour certified.
+- Change: symmetric reverse obligation (orig ? res) with the same CDCL-backed VC;
+  certificate only when both hold; OutputMismatch carries the direction; original-side
+  truncation now fails closed because the reverse direction needs the complete original
+  enumeration.
+- Evidence (orchestrator-verified): translation_equivalence_tests 5/5 (identity
+  certifies; deleted behaviour rejected by reverse; added behaviour and changed return
+  rejected by forward; truncated original fails closed), SMT suite 15 passed / 0 failed /
+  1 ignored (14.4 s), polyhedral 5/5, cdcl 6/6, fmt/clippy clean.
+- Limitation: loop-heavy originals that truncate can no longer certify; equivalence is
+  under partial correctness.

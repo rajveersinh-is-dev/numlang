@@ -786,6 +786,27 @@ pub fn compile_supercompiled_to_obj_with_cache(
     parallel_residualize: bool,
     opt_cache: Option<&crate::mir::supercompiler::cache::SpecializationCache>,
 ) -> Result<Vec<u8>, CodegenError> {
+    compile_supercompiled_to_obj_with_cache_and_threads(
+        program,
+        mode,
+        objective,
+        parallel_residualize,
+        opt_cache,
+        0,
+    )
+}
+
+/// Like [`compile_supercompiled_to_obj_with_cache`], but forwards `threads` to
+/// the supercompiler's Pass 2 worker loop.  `threads == 0` keeps the sequential
+/// behaviour of the cache-only entry point.
+pub fn compile_supercompiled_to_obj_with_cache_and_threads(
+    program: &TypedProgram,
+    mode: crate::mir::supercompiler::SupercompileMode,
+    objective: &str,
+    parallel_residualize: bool,
+    opt_cache: Option<&crate::mir::supercompiler::cache::SpecializationCache>,
+    threads: usize,
+) -> Result<Vec<u8>, CodegenError> {
     let mut typed = program.clone();
     crate::compiler::distill_and_optimize(
         &mut typed,
@@ -799,12 +820,13 @@ pub fn compile_supercompiled_to_obj_with_cache(
     // The compiler driver (not a direct library caller) owns the integrity
     // policy: closed programs must keep their computation at run time.
     mir_program.enforce_runtime_computation = crate::runtime_input::is_compiler_driver();
-    crate::mir::supercompiler::supercompile_mir_program_with_cache(
+    crate::mir::supercompiler::supercompile_mir_program_with_cache_and_threads(
         &mut mir_program,
         mode,
         objective,
         parallel_residualize,
         opt_cache,
+        threads,
     );
     compile_mir_to_obj(&mir_program)
 }

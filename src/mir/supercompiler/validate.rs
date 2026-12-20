@@ -845,9 +845,8 @@ impl SatSolver {
     }
 
     pub fn add_clause(&mut self, clause: Vec<Lit>) {
-        if clause.is_empty() {
-            return;
-        }
+        // An empty clause is unsatisfiable, so it must be recorded rather than
+        // silently dropped; both backends detect it during propagation.
         self.clauses.push(clause);
     }
 
@@ -983,12 +982,36 @@ impl SatSolver {
         Ok(())
     }
 
-    /// Solves the current clause set.
+    /// Solves the current clause set with the CDCL backend.
+    ///
+    /// This is the default decision procedure: two-watched-literal propagation,
+    /// first-UIP learning, VSIDS branching, phase saving, Luby restarts, and a
+    /// node budget bounded by [`SatSolver::search_budget`].
     ///
     /// `Unsat` and `Sat` are sound answers. `Unknown` means the search budget
     /// was exhausted before the solver could decide; callers MUST NOT treat
     /// `Unknown` as `Unsat` because doing so would fabricate proofs.
     pub fn solve(&mut self) -> SatSolveResult {
+        match super::cdcl::solve_with_stats(self.num_vars, &self.clauses, self.search_budget).0 {
+            super::cdcl::CdclResult::Sat(model) => {
+                let mut assignment = HashMap::with_capacity(self.num_vars);
+                for var in 1..=self.num_vars {
+                    assignment.insert(var, model.get(var).copied().unwrap_or(false));
+                }
+                SatSolveResult::Sat(assignment)
+            }
+            super::cdcl::CdclResult::Unsat => SatSolveResult::Unsat,
+            super::cdcl::CdclResult::Unknown => SatSolveResult::Unknown,
+        }
+    }
+
+    /// Solves the current clause set with the legacy chronological DPLL
+    /// backend.  Kept for differential testing against [`SatSolver::solve`].
+    ///
+    /// `Unsat` and `Sat` are sound answers. `Unknown` means the search budget
+    /// was exhausted before the solver could decide; callers MUST NOT treat
+    /// `Unknown` as `Unsat` because doing so would fabricate proofs.
+    pub fn solve_with_dpll(&mut self) -> SatSolveResult {
         if self.propagate().is_err() {
             return SatSolveResult::Unsat;
         }
@@ -1735,11 +1758,54 @@ pub fn verify_formula_validity(formula: &BoolFormula) -> Result<(), HashMap<Stri
 // 5. Relational Verification Condition (VC) & Path Extractor
 // ============================================================================
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionPath {
     pub conditions: Vec<BoolFormula>,
     pub return_val: BvExpr,
     pub blocks: Vec<BasicBlockId>,
+}
+
+/// Result of a symbolic path enumeration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathEnumeration {
+    pub paths: Vec<FunctionPath>,
+    /// `true` iff at least one queued state was discarded because of the
+    /// `max_paths` / `max_depth` bounds. In that case `paths` is a strict
+    /// under-approximation of the function's reachable returns.
+    pub truncated: bool,
+}
+
+/// A construct that the symbolic path extractor cannot translate soundly.
+///
+/// Extraction fails closed on these: it never substitutes a fabricated value
+/// (such as a constant zero) for something it does not model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathExtractionIssue {
+    UnsupportedConstruct {
+        block: BasicBlockId,
+        construct: String,
+    },
+}
+
+impl fmt::Display for PathExtractionIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PathExtractionIssue::UnsupportedConstruct { block, construct } => {
+                write!(f, "unsupported construct at bb{}: {}", block.0, construct)
+            }
+        }
+    }
+}
+
+impl std::error::Error for PathExtractionIssue {}
+
+fn projection_description(proj: &Projection) -> String {
+    match proj {
+        Projection::Deref => "deref".to_string(),
+        Projection::Field(name) => format!("field `{}`", name),
+        Projection::Index(idx) => format!("index by `{}`", idx.local),
+        Projection::Payload(i) => format!("payload {}", i),
+    }
 }
 
 pub struct PathExtractor<'a> {
@@ -1755,8 +1821,13 @@ impl<'a> PathExtractor<'a> {
         }
     }
 
-    pub fn extract_paths(&self, max_paths: usize, max_depth: usize) -> Vec<FunctionPath> {
+    pub fn extract_paths(
+        &self,
+        max_paths: usize,
+        max_depth: usize,
+    ) -> Result<PathEnumeration, PathExtractionIssue> {
         let mut paths = Vec::new();
+        let mut truncated = false;
         let mut initial_env: HashMap<String, BvExpr> = HashMap::new();
         let initial_arrays: HashMap<String, Vec<BvExpr>> = HashMap::new();
 
@@ -1774,33 +1845,45 @@ impl<'a> PathExtractor<'a> {
         )];
 
         while let Some((bid, mut env, mut arrays, conds, history, depth)) = queue.pop() {
+            // Hitting either bound means the enumeration is no longer
+            // exhaustive; the caller must not treat the collected paths as
+            // complete (see `PathEnumeration::truncated`).
             if paths.len() >= max_paths || depth > max_depth {
+                truncated = true;
                 continue;
             }
 
             let block = match self.func.blocks.iter().find(|b| b.id == bid) {
                 Some(b) => b,
-                None => continue,
+                None => {
+                    return Err(PathExtractionIssue::UnsupportedConstruct {
+                        block: bid,
+                        construct: "reference to a basic block that does not exist".to_string(),
+                    })
+                }
             };
 
             // Execute block statements
             for stmt in &block.statements {
                 let Statement::Assign(dest, rval) = stmt;
-                let val_expr = self.eval_rval(rval, &env, &arrays);
+                // Array literals are tracked in the dedicated `arrays`
+                // environment; their elements must still be translatable.
                 if let Rvalue::Array(elems) = rval {
-                    let elem_exprs = elems
-                        .iter()
-                        .map(|p| self.eval_place(p, &env, &arrays))
-                        .collect();
+                    let mut elem_exprs = Vec::with_capacity(elems.len());
+                    for p in elems {
+                        elem_exprs.push(self.eval_place(p, &env, &arrays, &bid)?);
+                    }
                     arrays.insert(dest.local.clone(), elem_exprs);
+                    continue;
                 }
+                let val_expr = self.eval_rval(rval, &env, &arrays, &bid)?;
                 env.insert(dest.local.clone(), val_expr);
             }
 
             // Handle terminator
             match &block.terminator {
                 Terminator::Return { value: Some(p) } => {
-                    let ret_expr = self.eval_place(p, &env, &arrays);
+                    let ret_expr = self.eval_place(p, &env, &arrays, &bid)?;
                     paths.push(FunctionPath {
                         conditions: conds,
                         return_val: ret_expr,
@@ -1824,48 +1907,54 @@ impl<'a> PathExtractor<'a> {
                     then_target,
                     else_target,
                 } => {
-                    let cond_expr = self.eval_place(condition, &env, &arrays);
+                    let cond_expr = self.eval_place(condition, &env, &arrays, &bid)?;
                     let is_nonzero = BoolFormula::Not(Box::new(BoolFormula::Eq(
                         Box::new(cond_expr.clone()),
                         Box::new(BvExpr::constant(0, 64)),
-                    )));
+                    )))
+                    .simplify();
                     let is_zero =
-                        BoolFormula::Eq(Box::new(cond_expr), Box::new(BvExpr::constant(0, 64)));
+                        BoolFormula::Eq(Box::new(cond_expr), Box::new(BvExpr::constant(0, 64)))
+                            .simplify();
 
-                    // Then branch
-                    let mut then_conds = conds.clone();
-                    then_conds.push(is_nonzero);
-                    let mut then_hist = history.clone();
-                    then_hist.push(then_target.clone());
-                    queue.push((
-                        then_target.clone(),
-                        env.clone(),
-                        arrays.clone(),
-                        then_conds,
-                        then_hist,
-                        depth + 1,
-                    ));
+                    // Drop branches whose guard simplified to `false`: those
+                    // paths are infeasible, so this is exact, not truncation.
+                    if !matches!(is_nonzero, BoolFormula::False) {
+                        let mut then_conds = conds.clone();
+                        then_conds.push(is_nonzero);
+                        let mut then_hist = history.clone();
+                        then_hist.push(then_target.clone());
+                        queue.push((
+                            then_target.clone(),
+                            env.clone(),
+                            arrays.clone(),
+                            then_conds,
+                            then_hist,
+                            depth + 1,
+                        ));
+                    }
 
-                    // Else branch
-                    let mut else_conds = conds;
-                    else_conds.push(is_zero);
-                    let mut else_hist = history;
-                    else_hist.push(else_target.clone());
-                    queue.push((
-                        else_target.clone(),
-                        env,
-                        arrays,
-                        else_conds,
-                        else_hist,
-                        depth + 1,
-                    ));
+                    if !matches!(is_zero, BoolFormula::False) {
+                        let mut else_conds = conds;
+                        else_conds.push(is_zero);
+                        let mut else_hist = history;
+                        else_hist.push(else_target.clone());
+                        queue.push((
+                            else_target.clone(),
+                            env,
+                            arrays,
+                            else_conds,
+                            else_hist,
+                            depth + 1,
+                        ));
+                    }
                 }
                 Terminator::Switch {
                     value,
                     targets,
                     default,
                 } => {
-                    let val_expr = self.eval_place(value, &env, &arrays);
+                    let val_expr = self.eval_place(value, &env, &arrays, &bid)?;
                     let mut all_neq = Vec::new();
 
                     for (target_val, target_bb) in targets {
@@ -1928,19 +2017,25 @@ impl<'a> PathExtractor<'a> {
                         depth + 1,
                     ));
                 }
-                _ => {}
+                Terminator::IndirectCall { .. } => {
+                    return Err(PathExtractionIssue::UnsupportedConstruct {
+                        block: bid,
+                        construct: "indirect call terminator (`IndirectCall`)".to_string(),
+                    })
+                }
+                Terminator::Fork { .. } => {
+                    return Err(PathExtractionIssue::UnsupportedConstruct {
+                        block: bid,
+                        construct: "parallel fork terminator (`Fork`)".to_string(),
+                    })
+                }
+                // `Unreachable` contributes no execution path; it is a
+                // modelled "no behaviour" terminator, not an unknown one.
+                Terminator::Unreachable => {}
             }
         }
 
-        if paths.is_empty() {
-            paths.push(FunctionPath {
-                conditions: vec![BoolFormula::True],
-                return_val: BvExpr::constant(0, 64),
-                blocks: vec![BasicBlockId(0)],
-            });
-        }
-
-        paths
+        Ok(PathEnumeration { paths, truncated })
     }
 
     fn eval_rval(
@@ -1948,102 +2043,138 @@ impl<'a> PathExtractor<'a> {
         rval: &Rvalue,
         env: &HashMap<String, BvExpr>,
         arrays: &HashMap<String, Vec<BvExpr>>,
-    ) -> BvExpr {
+        block: &BasicBlockId,
+    ) -> Result<BvExpr, PathExtractionIssue> {
+        let unsupported = |construct: String| PathExtractionIssue::UnsupportedConstruct {
+            block: block.clone(),
+            construct,
+        };
+
         match rval {
-            Rvalue::Use(p) => self.eval_place(p, env, arrays),
+            Rvalue::Use(p) => self.eval_place(p, env, arrays, block),
             Rvalue::Constant(lit) => match lit {
-                TypedLiteral::Int(i, _) => BvExpr::constant(*i as u64, 64),
-                TypedLiteral::Bool(b) => BvExpr::constant(if *b { 1 } else { 0 }, 64),
-                TypedLiteral::Float(f, _) => BvExpr::constant(f.to_bits(), 64),
-                _ => BvExpr::constant(0, 64),
+                TypedLiteral::Int(i, _) => Ok(BvExpr::constant(*i as u64, 64)),
+                TypedLiteral::Bool(b) => Ok(BvExpr::constant(if *b { 1 } else { 0 }, 64)),
+                TypedLiteral::Float(f, _) => Ok(BvExpr::constant(f.to_bits(), 64)),
+                TypedLiteral::Str(_) => Err(unsupported("string literal".to_string())),
             },
             Rvalue::BinaryOp(op, l, r) => {
-                let el = self.eval_place(l, env, arrays);
-                let er = self.eval_place(r, env, arrays);
+                let el = self.eval_place(l, env, arrays, block)?;
+                let er = self.eval_place(r, env, arrays, block)?;
                 match op {
-                    BinaryOp::Add => BvExpr::Add(Box::new(el), Box::new(er)),
-                    BinaryOp::Sub => BvExpr::Sub(Box::new(el), Box::new(er)),
-                    BinaryOp::Mul => BvExpr::Mul(Box::new(el), Box::new(er)),
-                    BinaryOp::Div => BvExpr::SDiv(Box::new(el), Box::new(er)),
-                    BinaryOp::Mod => BvExpr::SRem(Box::new(el), Box::new(er)),
-                    BinaryOp::BitAnd => BvExpr::And(Box::new(el), Box::new(er)),
-                    BinaryOp::BitOr => BvExpr::Or(Box::new(el), Box::new(er)),
-                    BinaryOp::BitXor => BvExpr::Xor(Box::new(el), Box::new(er)),
-                    BinaryOp::Shl => BvExpr::Shl(Box::new(el), Box::new(er)),
-                    BinaryOp::Shr => BvExpr::AShr(Box::new(el), Box::new(er)),
-                    BinaryOp::Eq => BvExpr::Ite(
+                    BinaryOp::Add => Ok(BvExpr::Add(Box::new(el), Box::new(er))),
+                    BinaryOp::Sub => Ok(BvExpr::Sub(Box::new(el), Box::new(er))),
+                    BinaryOp::Mul => Ok(BvExpr::Mul(Box::new(el), Box::new(er))),
+                    BinaryOp::Div => Ok(BvExpr::SDiv(Box::new(el), Box::new(er))),
+                    BinaryOp::Mod => Ok(BvExpr::SRem(Box::new(el), Box::new(er))),
+                    BinaryOp::BitAnd => Ok(BvExpr::And(Box::new(el), Box::new(er))),
+                    BinaryOp::BitOr => Ok(BvExpr::Or(Box::new(el), Box::new(er))),
+                    BinaryOp::BitXor => Ok(BvExpr::Xor(Box::new(el), Box::new(er))),
+                    BinaryOp::Shl => Ok(BvExpr::Shl(Box::new(el), Box::new(er))),
+                    BinaryOp::Shr => Ok(BvExpr::AShr(Box::new(el), Box::new(er))),
+                    BinaryOp::Eq => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Eq(Box::new(el), Box::new(er))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    BinaryOp::Ne => BvExpr::Ite(
+                    )),
+                    BinaryOp::Ne => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Not(Box::new(BoolFormula::Eq(
                             Box::new(el),
                             Box::new(er),
                         )))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    BinaryOp::Lt => BvExpr::Ite(
+                    )),
+                    BinaryOp::Lt => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Slt(Box::new(el), Box::new(er))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    BinaryOp::Le => BvExpr::Ite(
+                    )),
+                    BinaryOp::Le => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Sle(Box::new(el), Box::new(er))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    BinaryOp::Gt => BvExpr::Ite(
+                    )),
+                    BinaryOp::Gt => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Sgt(Box::new(el), Box::new(er))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    BinaryOp::Ge => BvExpr::Ite(
+                    )),
+                    BinaryOp::Ge => Ok(BvExpr::Ite(
                         Box::new(BoolFormula::Sge(Box::new(el), Box::new(er))),
                         Box::new(BvExpr::constant(1, 64)),
                         Box::new(BvExpr::constant(0, 64)),
-                    ),
-                    _ => BvExpr::constant(0, 64),
+                    )),
+                    other => Err(unsupported(format!("binary operator `{:?}`", other))),
                 }
             }
             Rvalue::UnaryOp(op, o) => {
-                let eo = self.eval_place(o, env, arrays);
+                let eo = self.eval_place(o, env, arrays, block)?;
                 match op {
-                    UnaryOp::Neg => BvExpr::Neg(Box::new(eo)),
-                    UnaryOp::Not => BvExpr::Not(Box::new(eo)),
+                    UnaryOp::Neg => Ok(BvExpr::Neg(Box::new(eo))),
+                    UnaryOp::Not => Ok(BvExpr::Not(Box::new(eo))),
                 }
             }
+            Rvalue::Select(condition, then_value, else_value) => {
+                let cond = self.eval_place(condition, env, arrays, block)?;
+                let then_expr = self.eval_place(then_value, env, arrays, block)?;
+                let else_expr = self.eval_place(else_value, env, arrays, block)?;
+                // `select c, t, e` is `c != 0 ? t : e`.
+                Ok(BvExpr::Ite(
+                    Box::new(BoolFormula::Not(Box::new(BoolFormula::Eq(
+                        Box::new(cond),
+                        Box::new(BvExpr::constant(0, 64)),
+                    )))),
+                    Box::new(then_expr),
+                    Box::new(else_expr),
+                ))
+            }
             Rvalue::Call(callee, args) => {
-                let arg_exprs: Vec<_> = args
-                    .iter()
-                    .map(|a| self.eval_place(a, env, arrays))
-                    .collect();
+                let mut arg_exprs = Vec::with_capacity(args.len());
+                for a in args {
+                    arg_exprs.push(self.eval_place(a, env, arrays, block)?);
+                }
 
-                // If the callee is known in program_funcs, evaluate its paths
+                // Inline a callee only when its enumeration is complete: a
+                // truncated or failed extraction must fall back to an
+                // uninterpreted application instead of being trusted.
                 if let Some(target) = self.program_funcs.iter().find(|f| &f.name == callee) {
                     if target.name != self.func.name {
                         let sub_extractor = PathExtractor::new(target, self.program_funcs);
-                        let sub_paths = sub_extractor.extract_paths(16, 16);
-                        if !sub_paths.is_empty() {
-                            let mut param_map: HashMap<String, BvExpr> = HashMap::new();
-                            for (i, (param_name, _)) in target.params.iter().enumerate() {
-                                if i < arg_exprs.len() {
-                                    param_map.insert(param_name.clone(), arg_exprs[i].clone());
+                        if let Ok(sub) = sub_extractor.extract_paths(16, 16) {
+                            if !sub.truncated && !sub.paths.is_empty() {
+                                let mut param_map: HashMap<String, BvExpr> = HashMap::new();
+                                for (i, (param_name, _)) in target.params.iter().enumerate() {
+                                    if i < arg_exprs.len() {
+                                        param_map.insert(param_name.clone(), arg_exprs[i].clone());
+                                    }
                                 }
-                            }
 
-                            if sub_paths.len() == 1 {
-                                return subst_bv(&sub_paths[0].return_val, &param_map).simplify();
-                            } else {
-                                let mut res = subst_bv(
-                                    sub_paths
-                                        .last()
-                                        .map(|p| &p.return_val)
-                                        .unwrap_or(&BvExpr::Const(0, 64)),
-                                    &param_map,
-                                );
-                                for p in sub_paths.iter().rev().skip(1) {
+                                if sub.paths.len() == 1 {
+                                    let only = &sub.paths[0];
+                                    let cond = subst_bool(
+                                        &BoolFormula::and_all(only.conditions.clone()),
+                                        &param_map,
+                                    );
+                                    let val = subst_bv(&only.return_val, &param_map);
+                                    // Keep the guard: the callee value only
+                                    // holds when its path condition does.
+                                    return Ok(BvExpr::Ite(
+                                        Box::new(cond),
+                                        Box::new(val),
+                                        Box::new(BvExpr::Apply(callee.clone(), arg_exprs, 64)),
+                                    )
+                                    .simplify());
+                                }
+
+                                // Multiple exhaustive paths: the last path's
+                                // guard is implied by the negation of the
+                                // others, so it is a sound base case.
+                                let mut res = match sub.paths.last() {
+                                    Some(last) => subst_bv(&last.return_val, &param_map),
+                                    None => BvExpr::Apply(callee.clone(), arg_exprs.clone(), 64),
+                                };
+                                for p in sub.paths.iter().rev().skip(1) {
                                     let c = subst_bool(
                                         &BoolFormula::and_all(p.conditions.clone()),
                                         &param_map,
@@ -2051,19 +2182,34 @@ impl<'a> PathExtractor<'a> {
                                     let val = subst_bv(&p.return_val, &param_map);
                                     res = BvExpr::Ite(Box::new(c), Box::new(val), Box::new(res));
                                 }
-                                return res.simplify();
+                                return Ok(res.simplify());
                             }
                         }
                     }
                 }
 
-                BvExpr::Apply(callee.clone(), arg_exprs, 64)
+                Ok(BvExpr::Apply(callee.clone(), arg_exprs, 64))
             }
             Rvalue::Discriminant(p) => {
-                let ep = self.eval_place(p, env, arrays);
-                BvExpr::Apply("discriminant".to_string(), vec![ep], 64)
+                let ep = self.eval_place(p, env, arrays, block)?;
+                Ok(BvExpr::Apply("discriminant".to_string(), vec![ep], 64))
             }
-            _ => BvExpr::constant(0, 64),
+            Rvalue::Array(_) => Err(unsupported(
+                "array literal used as a scalar value".to_string(),
+            )),
+            Rvalue::Phi(_) => Err(unsupported("phi node".to_string())),
+            Rvalue::Struct(name, _) => Err(unsupported(format!("struct aggregate `{}`", name))),
+            Rvalue::EnumVariant { enum_name, .. } => Err(unsupported(format!(
+                "enum variant aggregate of `{}`",
+                enum_name
+            ))),
+            Rvalue::Alloc(_) => Err(unsupported("heap allocation".to_string())),
+            Rvalue::Load(_) => Err(unsupported("memory load".to_string())),
+            Rvalue::Thunk { body, .. } => Err(unsupported(format!("thunk allocation `{}`", body))),
+            Rvalue::ClosureAlloc { fn_name, .. } => {
+                Err(unsupported(format!("closure allocation `{}`", fn_name)))
+            }
+            Rvalue::FnPtr(name) => Err(unsupported(format!("function pointer `{}`", name))),
         }
     }
 
@@ -2072,36 +2218,60 @@ impl<'a> PathExtractor<'a> {
         p: &Place,
         env: &HashMap<String, BvExpr>,
         arrays: &HashMap<String, Vec<BvExpr>>,
-    ) -> BvExpr {
-        if !p.projections.is_empty() {
-            if let Some(Projection::Index(idx_place)) = p.projections.first() {
-                let idx_expr = self.eval_place(idx_place, env, arrays);
-                if let Some(arr) = arrays.get(&p.local) {
-                    if let BvExpr::Const(c, _) = idx_expr {
-                        let idx = c as usize;
-                        if idx < arr.len() {
-                            return arr[idx].clone();
-                        }
+        block: &BasicBlockId,
+    ) -> Result<BvExpr, PathExtractionIssue> {
+        let unsupported = |construct: String| PathExtractionIssue::UnsupportedConstruct {
+            block: block.clone(),
+            construct,
+        };
+
+        match p.projections.as_slice() {
+            [] => Ok(env
+                .get(&p.local)
+                .cloned()
+                .unwrap_or_else(|| BvExpr::var(p.local.clone(), 64))),
+            [Projection::Index(idx_place)] => {
+                let idx_expr = self.eval_place(idx_place, env, arrays, block)?;
+                let arr = match arrays.get(&p.local) {
+                    Some(arr) => arr,
+                    None => {
+                        return Err(unsupported(format!(
+                            "index projection on non-array local `{}`",
+                            p.local
+                        )))
                     }
-                    // Symbolic index lookup: build ITE chain
-                    let mut result = arr.last().cloned().unwrap_or(BvExpr::constant(0, 64));
-                    for (i, elem) in arr.iter().enumerate().rev().skip(1) {
-                        result = BvExpr::Ite(
-                            Box::new(BoolFormula::Eq(
-                                Box::new(idx_expr.clone()),
-                                Box::new(BvExpr::constant(i as u64, 64)),
-                            )),
-                            Box::new(elem.clone()),
-                            Box::new(result),
-                        );
+                };
+                if let BvExpr::Const(c, _) = idx_expr {
+                    let idx = c as usize;
+                    if idx < arr.len() {
+                        return Ok(arr[idx].clone());
                     }
-                    return result;
                 }
+                // Symbolic index lookup: build ITE chain
+                let mut result = arr.last().cloned().unwrap_or(BvExpr::constant(0, 64));
+                for (i, elem) in arr.iter().enumerate().rev().skip(1) {
+                    result = BvExpr::Ite(
+                        Box::new(BoolFormula::Eq(
+                            Box::new(idx_expr.clone()),
+                            Box::new(BvExpr::constant(i as u64, 64)),
+                        )),
+                        Box::new(elem.clone()),
+                        Box::new(result),
+                    );
+                }
+                Ok(result)
             }
+            [proj] => Err(unsupported(format!(
+                "projection `{}` on `{}`",
+                projection_description(proj),
+                p.local
+            ))),
+            _ => Err(unsupported(format!(
+                "place `{}` with {} projections (at most one is modelled)",
+                p.local,
+                p.projections.len()
+            ))),
         }
-        env.get(&p.local)
-            .cloned()
-            .unwrap_or_else(|| BvExpr::var(p.local.clone(), 64))
     }
 }
 
@@ -2194,9 +2364,48 @@ pub struct ValidationCertificate {
     pub function_name: String,
     pub original_blocks: usize,
     pub residual_blocks: usize,
+    /// Number of path obligations discharged in both directions: one per
+    /// residual path (`res ⊆ orig`) plus one per original path (`orig ⊆ res`).
     pub paths_verified: usize,
     pub is_certified: bool,
     pub smt_queries_proved: usize,
+    /// Always `false` on an issued certificate. A truncated original
+    /// enumeration is sound for the forward direction but cannot justify the
+    /// reverse direction, so `verify` now fails closed with
+    /// [`ValidationError::IncompleteAnalysis`] instead of certifying. The
+    /// field is retained for API compatibility and records that fact.
+    pub original_paths_truncated: bool,
+}
+
+/// The simulation direction a path obligation is discharging.
+///
+/// Equivalence is the conjunction of both directions; a certificate is only
+/// issued when both have been proved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimulationDirection {
+    /// Forward direction `res ⊆ orig`: every residual behaviour must be
+    /// realized by some original path. Rejects a residual that *adds* or
+    /// *changes* behaviour.
+    ResidualRefinesOriginal,
+    /// Reverse direction `orig ⊆ res`: every original behaviour must be
+    /// realized by some residual path. Rejects a residual that *deletes*
+    /// behaviour.
+    OriginalRefinesResidual,
+}
+
+impl fmt::Display for SimulationDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SimulationDirection::ResidualRefinesOriginal => write!(
+                f,
+                "residual ⊆ original (residual behaviour not matched by the original)"
+            ),
+            SimulationDirection::OriginalRefinesResidual => write!(
+                f,
+                "original ⊆ residual (original behaviour not matched by the residual)"
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2211,8 +2420,13 @@ pub enum ValidationError {
         block: BasicBlockId,
         reason: String,
     },
+    /// A behaviour on one side of the equivalence is not realized by the
+    /// other. `direction` names which simulation obligation failed, so a
+    /// deleted behaviour (`OriginalRefinesResidual`) is distinguishable from
+    /// an added or changed one (`ResidualRefinesOriginal`).
     OutputMismatch {
         func: String,
+        direction: SimulationDirection,
         expected: String,
         actual: String,
     },
@@ -2235,6 +2449,23 @@ pub enum ValidationError {
     SolverIncomplete {
         func: String,
         message: String,
+    },
+    /// The symbolic path extractor met a construct it cannot model soundly.
+    /// Validation fails closed instead of substituting a fabricated value.
+    UnsupportedConstruct {
+        func: String,
+        block: BasicBlockId,
+        construct: String,
+    },
+    /// The path enumeration was not exhaustive (or dropped a reachable
+    /// return), so no sound certificate can be issued from it.
+    IncompleteAnalysis {
+        func: String,
+        message: String,
+    },
+    /// An original function has no counterpart in the residual program.
+    MissingResidualFunction {
+        func: String,
     },
 }
 
@@ -2265,13 +2496,14 @@ impl fmt::Display for ValidationError {
             }
             ValidationError::OutputMismatch {
                 func,
+                direction,
                 expected,
                 actual,
             } => {
                 write!(
                     f,
-                    "Semantic equivalence violation in `{}`: expected `{}`, got `{}`",
-                    func, expected, actual
+                    "Semantic equivalence violation in `{}` ({}): expected `{}`, got `{}`",
+                    func, direction, expected, actual
                 )
             }
             ValidationError::InvariantViolation {
@@ -2303,11 +2535,74 @@ impl fmt::Display for ValidationError {
                     func, message
                 )
             }
+            ValidationError::UnsupportedConstruct {
+                func,
+                block,
+                construct,
+            } => {
+                write!(
+                    f,
+                    "translation validation cannot model `{}` in `{}` at bb{} \
+                     (failing closed; no certificate issued)",
+                    construct, func, block.0
+                )
+            }
+            ValidationError::IncompleteAnalysis { func, message } => {
+                write!(
+                    f,
+                    "translation validation for `{}` is incomplete: {} \
+                     (no certificate issued)",
+                    func, message
+                )
+            }
+            ValidationError::MissingResidualFunction { func } => {
+                write!(
+                    f,
+                    "no residual function corresponds to original function `{}`",
+                    func
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for ValidationError {}
+
+/// Structural reachability check: is a `Return` terminator reachable from the
+/// entry block by following terminator successors?
+///
+/// This is deliberately a pure CFG query (no symbolic reasoning): it is used
+/// only to distinguish "the residual genuinely never returns" from "the path
+/// extractor failed to enumerate a return that exists".
+fn extraction_error(func: &str, issue: PathExtractionIssue) -> ValidationError {
+    match issue {
+        PathExtractionIssue::UnsupportedConstruct { block, construct } => {
+            ValidationError::UnsupportedConstruct {
+                func: func.to_string(),
+                block,
+                construct,
+            }
+        }
+    }
+}
+
+fn has_reachable_return(func: &MirFunction) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut worklist = vec![BasicBlockId(0)];
+    while let Some(bid) = worklist.pop() {
+        if !seen.insert(bid.clone()) {
+            continue;
+        }
+        let Some(block) = func.blocks.iter().find(|b| b.id == bid) else {
+            continue;
+        };
+        if matches!(block.terminator, Terminator::Return { .. }) {
+            return true;
+        }
+        worklist.extend(block.terminator.successors());
+    }
+    false
+}
 
 pub struct TranslationValidator<'a> {
     pub orig: &'a MirFunction,
@@ -2329,7 +2624,22 @@ impl<'a> TranslationValidator<'a> {
         self
     }
 
-    /// Verifies that `res` simulates `orig` bit-for-bit on all paths via SMT QF_BV.
+    /// Checks behavioural **equivalence** `res ≡ orig`: every return
+    /// behaviour of the residual is matched by an original path with the same
+    /// guard and the same return value (`res ⊆ orig`), *and* every return
+    /// behaviour of the original is matched by a residual path
+    /// (`orig ⊆ res`).
+    ///
+    /// Both directions are mandatory for a certificate:
+    /// - `res ⊆ orig` rejects a residual that *adds* or *changes* behaviour;
+    /// - `orig ⊆ res` rejects a residual that *deletes* behaviour.
+    ///
+    /// A certificate is only issued when **both** enumerations are complete.
+    /// A truncated residual enumeration was always uncertifiable. A truncated
+    /// original enumeration is sound for the forward direction (fewer original
+    /// paths make the obligation stronger), but the reverse direction needs
+    /// every original behaviour, so it now fails closed with
+    /// [`ValidationError::IncompleteAnalysis`] instead of certifying.
     pub fn verify(&mut self) -> Result<ValidationCertificate, ValidationError> {
         // 1. Signature check
         if self.orig.params.len() != self.res.params.len() {
@@ -2344,53 +2654,129 @@ impl<'a> TranslationValidator<'a> {
         let orig_extractor = PathExtractor::new(self.orig, self.program_funcs);
         let res_extractor = PathExtractor::new(self.res, self.program_funcs);
 
-        let orig_paths = orig_extractor.extract_paths(128, 64);
-        let res_paths = res_extractor.extract_paths(128, 64);
+        let orig_enum = orig_extractor
+            .extract_paths(128, 64)
+            .map_err(|issue| extraction_error(&self.orig.name, issue))?;
+        let res_enum = res_extractor
+            .extract_paths(128, 64)
+            .map_err(|issue| extraction_error(&self.res.name, issue))?;
 
-        if orig_paths.is_empty() && !res_paths.is_empty() {
-            return Err(ValidationError::PathDivergence {
-                func: self.orig.name.clone(),
-                block: BasicBlockId(0),
-                reason: "Residual produces execution paths where original has no reachable paths"
-                    .to_string(),
+        // A truncated residual enumeration would let unproved residual
+        // behaviours escape the check, so it is never certifiable.
+        if res_enum.truncated {
+            return Err(ValidationError::IncompleteAnalysis {
+                func: self.res.name.clone(),
+                message: format!(
+                    "residual path enumeration hit its bounds after {} path(s) \
+                     (max_paths=128, max_depth=64)",
+                    res_enum.paths.len()
+                ),
             });
         }
 
-        // 3. For each residual path, prove simulation preorder:
-        //    C_res(x) => \/_{orig_i} (C_orig_i(x) /\ R_res(x) == R_orig_i(x))
-        //    Negation to find counterexample:
-        //    C_res(x) /\ /\_i ~(C_orig_i(x) /\ R_res(x) == R_orig_i(x))
+        let original_paths_truncated = orig_enum.truncated;
+        let orig_paths = orig_enum.paths;
+        let res_paths = res_enum.paths;
+
+        if res_paths.is_empty() && has_reachable_return(self.res) {
+            return Err(ValidationError::IncompleteAnalysis {
+                func: self.res.name.clone(),
+                message: "no return path was enumerated although a return is reachable".to_string(),
+            });
+        }
+
         let mut smt_proved = 0;
 
-        for res_path in &res_paths {
-            let res_cond = BoolFormula::and_all(res_path.conditions.clone());
-            let res_ret = res_path.return_val.clone();
+        // 3. Forward direction `res ⊆ orig`. This runs even when the original
+        //    enumeration is empty or truncated: an empty original side simply
+        //    yields the obligation `C_res => false` for each residual path.
+        self.check_simulation(
+            SimulationDirection::ResidualRefinesOriginal,
+            &res_paths,
+            &orig_paths,
+            &mut smt_proved,
+        )?;
 
-            let mut orig_sim_disj = Vec::new();
-            for orig_path in &orig_paths {
-                let orig_cond = BoolFormula::and_all(orig_path.conditions.clone());
+        // 4. The reverse direction quantifies over ALL original behaviours, so
+        //    an incomplete original enumeration makes it unprovable. Fail
+        //    closed rather than certifying from an under-approximation.
+        if original_paths_truncated {
+            return Err(ValidationError::IncompleteAnalysis {
+                func: self.orig.name.clone(),
+                message: format!(
+                    "original path enumeration hit its bounds after {} path(s) \
+                     (max_paths=128, max_depth=64); the reverse direction \
+                     (original ⊆ residual) cannot be concluded from an \
+                     incomplete original enumeration",
+                    orig_paths.len()
+                ),
+            });
+        }
+
+        // 5. Reverse direction `orig ⊆ res`: rejects a residual that deletes a
+        //    behaviour. Together with step 3 this establishes equivalence.
+        self.check_simulation(
+            SimulationDirection::OriginalRefinesResidual,
+            &orig_paths,
+            &res_paths,
+            &mut smt_proved,
+        )?;
+
+        Ok(ValidationCertificate {
+            function_name: self.orig.name.clone(),
+            original_blocks: self.orig.blocks.len(),
+            residual_blocks: self.res.blocks.len(),
+            paths_verified: res_paths.len() + orig_paths.len(),
+            is_certified: true,
+            smt_queries_proved: smt_proved,
+            original_paths_truncated: false,
+        })
+    }
+
+    /// Discharges one simulation direction. For every `lhs` path it proves
+    ///
+    /// ```text
+    /// C_lhs(x) => \/_{rhs_j} ( C_rhs_j(x) /\ R_lhs(x) == R_rhs_j(x) )
+    /// ```
+    ///
+    /// which is exactly `lhs ⊆ rhs` as a behaviour relation. The negation is
+    /// handed to the same QF_BV decision procedure used everywhere else.
+    fn check_simulation(
+        &self,
+        direction: SimulationDirection,
+        lhs_paths: &[FunctionPath],
+        rhs_paths: &[FunctionPath],
+        smt_proved: &mut usize,
+    ) -> Result<(), ValidationError> {
+        for lhs_path in lhs_paths {
+            let lhs_cond = BoolFormula::and_all(lhs_path.conditions.clone());
+            let lhs_ret = lhs_path.return_val.clone();
+
+            let mut rhs_sim_disj = Vec::new();
+            for rhs_path in rhs_paths {
+                let rhs_cond = BoolFormula::and_all(rhs_path.conditions.clone());
                 let ret_eq = BoolFormula::Eq(
-                    Box::new(res_ret.clone()),
-                    Box::new(orig_path.return_val.clone()),
+                    Box::new(lhs_ret.clone()),
+                    Box::new(rhs_path.return_val.clone()),
                 );
-                orig_sim_disj.push(BoolFormula::and_all(vec![orig_cond, ret_eq]));
+                rhs_sim_disj.push(BoolFormula::and_all(vec![rhs_cond, ret_eq]));
             }
 
             let sim_obligation = BoolFormula::Implies(
-                Box::new(res_cond),
-                Box::new(BoolFormula::or_all(orig_sim_disj)),
+                Box::new(lhs_cond),
+                Box::new(BoolFormula::or_all(rhs_sim_disj)),
             );
 
             match check_formula_validity(&sim_obligation) {
                 ValidityResult::Valid => {
-                    smt_proved += 1;
+                    *smt_proved += 1;
                 }
                 ValidityResult::Incomplete => {
                     return Err(ValidationError::SolverIncomplete {
                         func: self.orig.name.clone(),
                         message: format!(
-                            "simulation obligation for residual path {:?} exceeded the SMT search budget",
-                            res_path.blocks
+                            "{} obligation for path {:?} exceeded the SMT search budget",
+                            direction, lhs_path.blocks
                         ),
                     });
                 }
@@ -2400,37 +2786,62 @@ impl<'a> TranslationValidator<'a> {
                         .map(|(k, v)| format!("{}={}", k, v))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let orig_eval_str = orig_paths
-                        .first()
-                        .and_then(|p| p.return_val.eval_concrete(&counterexample))
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| {
-                            format!("{:?}", orig_paths.first().map(|p| &p.return_val))
-                        });
-                    let res_eval_str = res_ret
-                        .eval_concrete(&counterexample)
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| format!("{:?}", res_ret));
+                    let lhs_val = path_return_value(lhs_path, &counterexample);
+                    let rhs_vals = enabled_return_values(rhs_paths, &counterexample);
+                    // `expected` is always what the original produces and
+                    // `actual` what the residual produces, independent of the
+                    // direction being checked.
+                    let (expected, actual) = match direction {
+                        SimulationDirection::ResidualRefinesOriginal => (rhs_vals, lhs_val),
+                        SimulationDirection::OriginalRefinesResidual => (lhs_val, rhs_vals),
+                    };
 
                     return Err(ValidationError::OutputMismatch {
                         func: self.orig.name.clone(),
-                        expected: format!("{} (under {})", orig_eval_str, model_str),
-                        actual: format!("{} (under {})", res_eval_str, model_str),
+                        direction,
+                        expected: format!("{} (under {})", expected, model_str),
+                        actual: format!("{} (under {})", actual, model_str),
                     });
                 }
             }
         }
+        Ok(())
+    }
+}
 
-        let paths_count = orig_paths.len().max(res_paths.len()).max(1);
+/// Concrete return value of a single path under a model, or its symbolic
+/// form when the model does not assign every variable.
+fn path_return_value(path: &FunctionPath, model: &HashMap<String, u64>) -> String {
+    path.return_val
+        .eval_concrete(model)
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| format!("{:?}", path.return_val))
+}
 
-        Ok(ValidationCertificate {
-            function_name: self.orig.name.clone(),
-            original_blocks: self.orig.blocks.len(),
-            residual_blocks: self.res.blocks.len(),
-            paths_verified: paths_count,
-            is_certified: true,
-            smt_queries_proved: smt_proved,
-        })
+/// Distinct concrete return values of the paths whose guard holds under the
+/// model. Used to describe what the other side of an equivalence could return
+/// at a counterexample.
+fn enabled_return_values(paths: &[FunctionPath], model: &HashMap<String, u64>) -> String {
+    let mut values: Vec<String> = Vec::new();
+    for path in paths {
+        let guard_holds = path
+            .conditions
+            .iter()
+            .all(|c| c.eval_concrete(model) == Some(true));
+        if !guard_holds {
+            continue;
+        }
+        if let Some(v) = path.return_val.eval_concrete(model) {
+            let s = v.to_string();
+            if !values.contains(&s) {
+                values.push(s);
+            }
+        }
+    }
+    if values.is_empty() {
+        "<no enabled path>".to_string()
+    } else {
+        values.join(" | ")
     }
 }
 
@@ -2442,12 +2853,17 @@ pub fn verify_program_equivalence(
     let mut certs = Vec::new();
 
     for orig_func in &orig.functions {
-        if let Some(res_func) = residual.functions.iter().find(|f| f.name == orig_func.name) {
-            let mut validator = TranslationValidator::new(orig_func, res_func)
-                .with_program_functions(&orig.functions);
-            let cert = validator.verify()?;
-            certs.push(cert);
-        }
+        let res_func = residual
+            .functions
+            .iter()
+            .find(|f| f.name == orig_func.name)
+            .ok_or_else(|| ValidationError::MissingResidualFunction {
+                func: orig_func.name.clone(),
+            })?;
+        let mut validator =
+            TranslationValidator::new(orig_func, res_func).with_program_functions(&orig.functions);
+        let cert = validator.verify()?;
+        certs.push(cert);
     }
 
     Ok(certs)

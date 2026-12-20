@@ -38,6 +38,10 @@ fn specialize_with_stats(path: &Path) -> (MirProgram, SupercompilerStats) {
     };
     distill_and_optimize(&mut typed, &config);
     let mut mir = lower_program(&typed);
+    // The real compiler driver sets this marker before supercompilation (see
+    // `runtime_computation_tests.rs`); mirror it so the residual here matches
+    // what `numlang run --supercompile` actually produces.
+    mir.enforce_runtime_computation = true;
     let stats = supercompile_mir_program(&mut mir);
     eprintln!(
         "[profile-test] stats: nodes={} branches_pruned={} loops_collapsed={} knots_tied={} calls_inlined={} bce={}",
@@ -124,8 +128,8 @@ fn specialization_is_equivalent_for_generic_programs() {
             knots_tied: 0,
             calls_inlined: 0,
             sc_bce_eliminated: 0,
-            blocks: 4,
-            fingerprint: 0x4265fa024c93880d,
+            blocks: 2,
+            fingerprint: 0xaa735e9a112d679d,
         },
         ExpectedSpecialization {
             label: "compose5",
@@ -136,8 +140,8 @@ fn specialization_is_equivalent_for_generic_programs() {
             knots_tied: 0,
             calls_inlined: 0,
             sc_bce_eliminated: 0,
-            blocks: 8,
-            fingerprint: 0xf80ca5f2992c91e2,
+            blocks: 7,
+            fingerprint: 0xd94a45fe4339c756,
         },
         ExpectedSpecialization {
             label: "window_stats",
@@ -148,8 +152,10 @@ fn specialization_is_equivalent_for_generic_programs() {
             knots_tied: 0,
             calls_inlined: 0,
             sc_bce_eliminated: 0,
-            blocks: 16,
-            fingerprint: 0x1c273861292399df,
+            blocks: 12,
+            // Fewer blocks; the +2 statements are the sound Select lowering
+            // (the residual has 2 selects, previously emitted as then-arm only).
+            fingerprint: 0x5763a3d09e9a38e4,
         },
     ];
 
