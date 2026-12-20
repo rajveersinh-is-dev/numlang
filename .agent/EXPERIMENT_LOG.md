@@ -177,3 +177,11 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Finding: the DPLL has no learning; 64-bit bit-blasted division is intractable. The bit-blaster is also not width-general (at width 8 it returned a spurious counterexample for a valid identity), so lowering the width would not be sound.
 - Change: zero-divisor identities proved symbolically at 64 bits (fast); reconstruction identity checked concretely over 64-bit edge cases; symbolic 64-bit reconstruction kept as a documented ignored test.
 - Evidence: test finishes in 0.14s, 1 passed + 1 ignored.
+
+## E-024: Full-suite triage (partial but near-complete run)
+
+- Log: %TEMP%\numlang_test_full5.log; 113 test binaries completed, 658 tests passed, 1 failed.
+- The single failure `specialization_is_equivalent_for_generic_programs` was independently reproduced on unmodified master (isolated worktree), so it is pre-existing, not caused by this branch.
+- Validator subagent final: 13/14 non-ignored SMT tests individually passed; `test_closed_form_wrong_divisor_mutants_rejected` is intractable in the in-tree DPLL (also >45 min on baseline).
+- Remaining unrun binaries are the alphabetically-later ones (true_futamura_projections, typecheck, unsigned_type, wave1, wave2, while_unroll, zero_rem, doc tests); wave1 8/8, wave2 7/7 and typecheck 9/9 were verified separately.
+- The run itself was terminated (EXIT=-1) before the final summary; this is recorded, not hidden.
