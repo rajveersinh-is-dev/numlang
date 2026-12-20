@@ -176,26 +176,17 @@ pub fn supercompile_mir_program_parallel(
     objective: &str,
     num_threads: usize,
 ) -> SupercompilerStats {
-    let threads_count = crate::resource::worker_count(num_threads, program.functions.len());
-
-    // If small number of functions, use standard path
-    if program.functions.len() <= 1 || threads_count <= 1 {
-        return super::supercompile_mir_program_with_mode(program, mode, objective);
-    }
-
-    let program_funcs_snapshot = Arc::new(program.functions.clone());
-    let funcs = std::mem::take(&mut program.functions);
-
-    let (processed, stats) = supercompile_mir_functions_work_stealing(
-        funcs,
-        program_funcs_snapshot,
+    // The production Pass-2 driver already contains both the sequential and
+    // parallel paths, the shared acceptance gate and the resource clamp, so
+    // this legacy entry point is a thin delegate.
+    super::supercompile_mir_program_with_cache_and_threads(
+        program,
         mode,
         objective,
-        threads_count,
-    );
-
-    program.functions = processed;
-    stats
+        false,
+        None,
+        num_threads,
+    )
 }
 
 /// Resolves how many workers a parallel map may actually use.

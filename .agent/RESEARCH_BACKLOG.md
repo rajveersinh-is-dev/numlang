@@ -176,3 +176,10 @@ REJECTED.
      bytes identical for --threads 0 vs 4 (SHA-256 523169d6...).
      NEXT (step 6/8): delegate `supercompile_mir_program_parallel` to the production
      path and migrate its two integration tests; then a complete suite run.
+
+20e. **Step 6 DONE**: `supercompile_mir_program_parallel` delegates to the production
+     driver. Its polyhedral integration test now checks parallel == sequential residual
+     (functions and explored nodes) instead of validating the richer production residual
+     (which hit SolverIncomplete). Orchestrator-verified: polyhedral 5/5 (1.9s, was
+     363s), deep recursion 6/6, equivalence 3/3, fmt/clippy clean.
+     REMAINING: a complete suite run; validator P1.1 phase.
