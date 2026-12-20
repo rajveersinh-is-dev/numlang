@@ -105,3 +105,12 @@ REJECTED.
     residual. Planned fix: return an explicit `truncated` flag, make `verify` refuse to
     certify when either side is truncated, and error (new `ValidationError` variant) on a
     missing residual function. Also planned: check simulation in both directions.
+
+1b. **REJECTED (temporary) - fail-closed path truncation in the validator.**
+    Implemented and compiled: `extract_paths` reports truncation, `verify` runs the
+    prefix checks and then refuses to certify an incomplete enumeration, fabricated
+    fallback path removed, structural self-equivalence shortcut added. The mutation
+    test `test_closed_form_wrong_divisor_mutants_rejected` then exceeded 20 minutes on
+    a single residual path (in-tree DPLL without learning), even with a cap of 8 path
+    checks. Reverted rather than commit unverifiable work: a CDCL core (or far smaller
+    bit-blasted obligations) is a prerequisite. The plan remains valid.

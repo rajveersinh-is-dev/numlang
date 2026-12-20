@@ -29,3 +29,12 @@ enforced by construction:
 
 - Cargo builds are the largest consumer; cap their parallelism first.
 - If free memory drops below ~4 GB, stop launching new heavy work and serialize.
+
+## Measured state (2026-12-20)
+
+- CPU load was at 100% during an unbounded full-suite run (4 test threads, each spawning
+  compiler subprocesses). It was stopped and restarted at 2 test threads / 3 build jobs.
+- Free physical memory was ~1.4 GB of 15.7 GB even with no NumLang processes running:
+  the desktop environment (Defender ~2 GB, browser, IDE, several opencode instances)
+  dominates. NumLang builds must therefore stay small (<= 3 codegen jobs) and must not
+  run concurrently with the full test suite.
