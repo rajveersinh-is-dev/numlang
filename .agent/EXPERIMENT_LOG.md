@@ -73,3 +73,31 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   isolated worktree), while named function pointers work. Three
   `defunctionalize_deforestation_tests` execution tests fail for this reason.
 - **Decision**: record as pre-existing; not caused by this work.
+
+## E-008: Restore symbolic order-2 recurrence lowering
+
+- **Symptom**: `general_recurrence_tests` expected `Call(__numlang_linear_rec2, 5 args)` but the solver returned `None`; the comment claimed no codegen handler existed.
+- **Finding**: both Cranelift (`mir_emit.rs:772`) and LLVM handlers exist; the emission had been removed. Restored.
+- **Safety**: under a modular reduction, sample-fitted order-2 recurrences can be residues of a matrix power. New `solve_recurrence_without_linear_rec` is used in modular loops so only modulus-carrying forms are derived; structural n-way solving keeps the modular intrinsic.
+- **Evidence**: `general_recurrence_tests` 3/3 (incl. native execution), `runtime_computation_audit` 7/7, coupled/closed-form/polynomial/mutual suites all green.
+
+## E-009: First-class closures via MIR fallback
+
+- **Symptom**: any lambda called indirectly crashed with 0xC0000005 (defun execution tests, generic HOF, stress fuzz). Reproduced on master.
+- **Finding**: the AST backend lowers a lambda to a null fn pointer (no closure conversion); `CallIndirect` calls the slot directly. The MIR backend implements closures by defunctionalization.
+- **Change**: the AST Lambda arm reports `UnsupportedOp`; the driver retries that specific error through MIR lowering. Named function pointers keep the AST path.
+- **Evidence**: defunctionalize_deforestation 7/7, generic_tests 4/4, differential stress fuzz smoke passes (failed on master), array_math 8/8, higher_order 4/4, codegen 6/6.
+
+## E-010: Whole-branch compile-time A/B (quick mode)
+
+- Method: `COMPILE_TIME_QUICK=1 cargo test --test compile_time_benchmarks`, isolated master worktree vs branch, same host, sequential.
+- Result: total SC-specialize time 488.5 ms (master) vs 493.6 ms (branch), 0.99x; per-workload deltas 0.90x-1.09x. With 5 rounds this is noise.
+- Decision: no compile-time win claimed; the changes are asymptotic/memory/correctness improvements. A full 30-round A/B was started to replace this measurement.
+
+## E-011: Full compile-time A/B (30 rounds, alternating runs)
+
+- Method: full `compile_time_benchmarks` on master and branch, alternating order, 5 master runs and 6 branch runs, compared by the median of per-run medians.
+- Result: total SC-specialize time 496.4 ms (master) vs 486.8 ms (branch) = **1.020x**; branch faster on 17/18 workloads.
+- Per-workload range: 1.003x (sum_map) to 1.090x (map_map, pow2_mod).
+- **Regression**: `tree_flip` 102.8 ms -> 106.8 ms (0.946x), consistent across runs including after the memo scratch change. Suspected causes: emitting both arms of `Select` during residualization (correctness fix), the `is_safe_to_speculate` walk, or memo hash overhead on very large shared terms. Open in the backlog.
+- Decision: overall compile-time improvement is small but consistent; tree_flip needs a profile-guided follow-up before any stronger claim.

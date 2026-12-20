@@ -81,3 +81,7 @@ REJECTED.
     geomean).** Freeze one.
 28. **OPEN - Folds counted as ties in published summary** (`make_bench_table.py:322-326`, `SHOWDOWN.md:93`); stale CSV hashes in CLAIMS_LEDGER and BENCHMARK_ANALYSIS.
 29. **OPEN - No multiplicity control** across 22 benchmarks.
+
+30. **OPEN - tree_flip supercompilation time regressed ~9%** in the full A/B (see E-011).
+    Profile with NUMLANG_PROFILE_SUPERCOMPILE=1; candidates: Select arm emission,
+    is_safe_to_speculate walks, memo hash overhead.
