@@ -5884,6 +5884,17 @@ fn acc_find_loop(func: &MirFunction) -> Option<AccLoopPlan> {
                 if !(0 < c && c < m && m <= i32::MAX as i64 && 0 <= s0 && s0 < m) {
                     continue;
                 }
+                // The plan bakes `s0` in as a literal.  That is only sound if the
+                // preheader really assigns that literal: a value that varies
+                // across executions (e.g. a nested loop re-entered with a
+                // different accumulator) would otherwise be miscompiled.
+                match init_defs.get(&acc_name) {
+                    Some(Rvalue::Constant(crate::typecheck::typed_ast::TypedLiteral::Int(
+                        v,
+                        _,
+                    ))) if *v == s0 => {}
+                    _ => continue,
+                }
                 candidate = Some((acc_name, c, m, s0));
                 break;
             }

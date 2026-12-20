@@ -675,6 +675,12 @@ fn solve_linear_mod_recurrence(
     if samples.len() < 6 {
         return None;
     }
+    // The emitted formula uses Euclidean reduction.  That agrees with the
+    // loop's C-style remainder only while every value is non-negative; a
+    // negative sequence (e.g. s = (s - 7) % 100) would be miscompiled.
+    if samples.iter().any(|&v| v < 0) {
+        return None;
+    }
     let s0 = samples[0];
     let diffs: Vec<i64> = samples
         .windows(2)

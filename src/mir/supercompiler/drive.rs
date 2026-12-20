@@ -2317,8 +2317,13 @@ impl<'a> SupercompilerDriver<'a> {
         let mut nway_solved = false;
         // Sample-fitted system solvers assume exact integer arithmetic.  In a
         // modular loop their result is only usable when it is reduced by the
-        // loop's modulus afterwards (applied below); otherwise skip them.
-        let nway_allowed = !loop_has_mod || loop_modulus.is_some();
+        // loop's modulus afterwards (applied below); otherwise skip them.  The
+        // reduction is Euclidean, which matches the loop's C-style remainder
+        // only for non-negative histories.
+        let histories_nonneg = unsolved_places
+            .iter()
+            .all(|(_, h)| h.iter().all(|&v| v >= 0));
+        let nway_allowed = !loop_has_mod || (loop_modulus.is_some() && histories_nonneg);
         if nway_allowed && unsolved_places.len() >= 3 {
             let trajectories: Vec<Vec<i64>> =
                 unsolved_places.iter().map(|(_, h)| h.clone()).collect();
