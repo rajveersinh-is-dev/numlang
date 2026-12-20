@@ -236,3 +236,18 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   (-15.0%, 9 interleaved runs); general 3/3, polynomial 11/11, coupled 16/16,
   closed form 7/7, wave1 8/8, wave2 7/7; fmt/clippy clean.
 - Cumulative on stream_take driving since E-027 start: 1244.9 -> 889.5 ms (-28.5%).
+
+## E-029: Memoize the pure n-way recurrence detector
+
+- Profile: 24,063 detector calls but only 561 distinct exact inputs (97.66%
+  repeats). Refuted first: consistency prefilter (0 rejects), full-rank-prefix
+  cutoff (rank always 2).
+- Change: per-thread memo keyed by exactly what the detector reads
+  ([n, min_len, values...]), cap 4096, whole-map eviction; uncached body unchanged.
+- Evidence: stream_take driving median 2423.9 -> 767.6 ms (3.16x, -68.3%, 4
+  interleaved runs); 23/23 objects byte-identical and stats output identical;
+  new 250-case transparency unit test; general 3/3, polynomial 11/11, coupled
+  16/16, closed form 7/7, modular form 5/5, wave1 9/9, wave2 7/7, supercompiler 5/5;
+  fmt/clippy clean.
+- Cumulative stream_take driving reduction across E-027..E-029: 1244.9 -> 767.6 ms
+  (same-configuration ratios only; different builds are not directly comparable).

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::term::{SymTerm, SymTermId, TermInterner};
@@ -729,11 +730,70 @@ fn solve_affine_from_eliminated(
     Some(res)
 }
 
+// Thread-local memo table for [`detect_nway_linear_system`].
+//
+// The key is exactly the slice of the input the detector reads, flattened
+// into one `Vec<i64>`:
+// `[n, min_len, t0[0..min_len], t1[0..min_len], ..., t(n-1)[0..min_len]]`
+// where `n` is the number of trajectories and `min_len` the shortest
+// trajectory length. Values beyond `min_len` are never observed by the
+// detector, so they are deliberately excluded from the key.
+//
+// Eviction policy: when the table already holds [`NWAY_DETECT_CACHE_CAP`]
+// entries it is cleared wholesale before the new entry is inserted. That is
+// O(1) bookkeeping and keeps memory bounded; a workload with more distinct
+// inputs than the cap simply re-derives them on the next pass.
+thread_local! {
+    static NWAY_DETECT_CACHE: RefCell<HashMap<Vec<i64>, Option<NWayLinearSystem>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Maximum number of memoized inputs before the cache is cleared.
+const NWAY_DETECT_CACHE_CAP: usize = 4096;
+
+/// Memoized entry point with the semantics of
+/// [`detect_nway_linear_system_uncached`].
+///
+/// The detector is a pure function of `(n, min_len, first min_len values of
+/// every trajectory)`, so results are cached per thread on exactly that key.
+pub fn detect_nway_linear_system(trajectories: &[Vec<i64>]) -> Option<NWayLinearSystem> {
+    let min_len = trajectories.iter().map(Vec::len).min()?;
+    let n = trajectories.len();
+    let mut key = Vec::with_capacity(2 + n * min_len);
+    key.push(n as i64);
+    key.push(min_len as i64);
+    for traj in trajectories {
+        key.extend_from_slice(&traj[..min_len]);
+    }
+
+    NWAY_DETECT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(cached) = cache.get(&key) {
+            return cached.clone();
+        }
+        let result = detect_nway_linear_system_uncached(trajectories);
+        if cache.len() >= NWAY_DETECT_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(key, result.clone());
+        result
+    })
+}
+
+/// Clears the memo table (test helper).
+#[cfg(test)]
+fn clear_nway_detect_cache() {
+    NWAY_DETECT_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 /// Given n sample trajectories (each a &[i64]), attempt to fit the N-way
 /// first-order linear system x(k) = A * x(k-1) + c.
 /// Uses Cramer's rule / integer Gaussian elimination for small N (N ≤ 8).
 /// Returns None if no exact integer solution exists.
-pub fn detect_nway_linear_system(trajectories: &[Vec<i64>]) -> Option<NWayLinearSystem> {
+///
+/// This is the unmemoized implementation; call
+/// [`detect_nway_linear_system`] instead.
+fn detect_nway_linear_system_uncached(trajectories: &[Vec<i64>]) -> Option<NWayLinearSystem> {
     let n = trajectories.len();
     if !(1..=8).contains(&n) {
         return None;
@@ -2700,5 +2760,81 @@ mod gaussian_pair_tests {
         assert!(solved_hom > 0);
         assert!(solved_aff > 0);
         let _ = overflows;
+    }
+
+    #[test]
+    fn nway_detection_cache_is_transparent() {
+        let mut rng = Rng(0x0bad_cafe_dead_beef);
+        // Values spanning the interesting shapes: zero, unit coefficients,
+        // primes, and magnitudes large enough to stress the overflow paths.
+        const PALETTE: [i64; 9] = [0, 1, -1, 2, -2, 41, -41, 1_000_000_007, -1_000_000_007];
+
+        let mut beyond_min_len_checked = 0usize;
+        for _ in 0..250 {
+            let n = 1 + (rng.next().unsigned_abs() as usize % 8);
+            let mut trajectories: Vec<Vec<i64>> = Vec::with_capacity(n);
+            for _ in 0..n {
+                let len = 5 + (rng.next().unsigned_abs() as usize % 26);
+                trajectories.push(
+                    (0..len)
+                        .map(|_| PALETTE[rng.next().unsigned_abs() as usize % PALETTE.len()])
+                        .collect(),
+                );
+            }
+
+            // Half the corpus is a genuinely consistent affine system built
+            // forward from the initial values; the other half stays random.
+            if rng.next() % 2 == 0 {
+                let a: Vec<Vec<i64>> = (0..n)
+                    .map(|_| (0..n).map(|_| rng.next() % 3).collect())
+                    .collect();
+                let c: Vec<i64> = (0..n).map(|_| rng.next() % 5).collect();
+                let horizon = trajectories.iter().map(Vec::len).min().unwrap();
+                for i in 0..n {
+                    for k in 1..horizon {
+                        let mut next = c[i];
+                        for j in 0..n {
+                            next = next.wrapping_add(a[i][j].wrapping_mul(trajectories[j][k - 1]));
+                        }
+                        trajectories[i][k] = next;
+                    }
+                }
+            }
+
+            // With more than one trajectory, make sure one is strictly longer
+            // than the shortest so the key-coverage check below always runs.
+            if n > 1
+                && trajectories
+                    .iter()
+                    .all(|t| t.len() == trajectories[0].len())
+            {
+                trajectories[1].push(0);
+            }
+
+            let first = detect_nway_linear_system(&trajectories);
+            // (a) Repeated calls agree (the second call is a cache hit).
+            assert_eq!(detect_nway_linear_system(&trajectories), first);
+
+            // (b) A cache-cleared call agrees with the cached one.
+            clear_nway_detect_cache();
+            assert_eq!(detect_nway_linear_system(&trajectories), first);
+
+            // (c) The key covers exactly 0..min_len: mutating a value at an
+            // index >= min_len must not change the result. The cache is
+            // cleared first so this is a real recomputation, not a hit.
+            let min_len = trajectories.iter().map(Vec::len).min().unwrap();
+            if let Some(long) = trajectories.iter().position(|t| t.len() > min_len) {
+                let mut mutated = trajectories.clone();
+                mutated[long][min_len] = mutated[long][min_len].wrapping_add(123_456_789);
+                clear_nway_detect_cache();
+                assert_eq!(
+                    detect_nway_linear_system(&mutated),
+                    first,
+                    "result changed after mutating a value beyond min_len"
+                );
+                beyond_min_len_checked += 1;
+            }
+        }
+        assert!(beyond_min_len_checked > 0);
     }
 }
