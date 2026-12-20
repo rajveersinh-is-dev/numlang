@@ -2,7 +2,9 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::time::Instant;
 
-use super::generalize::{solve_coupled_2var_recurrence, solve_recurrence};
+use super::generalize::{
+    solve_coupled_2var_recurrence, solve_recurrence, solve_recurrence_without_linear_rec,
+};
 use super::state::{Interval, SymbolicState};
 use super::term::{SymTerm, SymTermId, TermInterner};
 use super::whistle::{is_embedded, is_instance_of, state_embeds};
@@ -2173,7 +2175,14 @@ impl<'a> SupercompilerDriver<'a> {
                 3
             };
             if history.len() >= min_samples {
-                if let Some(closed_form) = solve_recurrence(&history, n_term, &mut self.interner) {
+                // Under a modular reduction the history values are residues;
+                // only forms that carry their own modulus are safe to derive.
+                let solved = if loop_has_mod {
+                    solve_recurrence_without_linear_rec(&history, n_term, &mut self.interner)
+                } else {
+                    solve_recurrence(&history, n_term, &mut self.interner)
+                };
+                if let Some(closed_form) = solved {
                     solved_state.set_value(place.clone(), closed_form);
                     any_solved = true;
                     this_solved = true;
@@ -2619,8 +2628,12 @@ impl<'a> SupercompilerDriver<'a> {
                     if looks_purely_linear {
                         continue;
                     }
-                    if let Some(closed_form) = solve_recurrence(samples, n_term, &mut self.interner)
-                    {
+                    let solved = if loop_has_mod {
+                        solve_recurrence_without_linear_rec(samples, n_term, &mut self.interner)
+                    } else {
+                        solve_recurrence(samples, n_term, &mut self.interner)
+                    };
+                    if let Some(closed_form) = solved {
                         solved_accs.push((cand.clone(), closed_form));
                     }
                 }
