@@ -72,7 +72,7 @@ def run_regression_guard(csv_path: Path, threshold: float = REGRESSION_BOUND) ->
             return 2
 
     benchmarks = OrderedDict()
-    with open(csv_path, "r", encoding="utf-8") as f:
+    with open(csv_path, "r", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         for row in reader:
             bid = row["benchmark_id"]
@@ -181,3 +181,5 @@ if __name__ == "__main__":
     parser.add_argument("--threshold", type=float, default=REGRESSION_BOUND, help="Regression ratio threshold (default 0.95)")
     args = parser.parse_args()
     sys.exit(run_regression_guard(args.csv, args.threshold))
+
+

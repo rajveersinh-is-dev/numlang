@@ -12,28 +12,28 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 
-FOLDED_NS = 500
+from bench_stats import FOLDED_NS_THRESHOLD as FOLDED_NS
+from bench_stats import hodges_lehmann_ratio
+
 COMPARATORS = ["NumLang-Base", "Rustc-O3", "MSVC-O2", "Clang-O3", "GCC-O3", "GHC-O2"]
 
 
 def ratio_stats(base_raw, sc_raw):
-    if not base_raw or not sc_raw:
-        return None
-    n = min(len(base_raw), len(sc_raw))
-    ratios = sorted(base_raw[i] / sc_raw[i] for i in range(n) if sc_raw[i] > 0)
-    if len(ratios) < 4:
-        return None
-    return ratios[1], ratios[-2]
+    """Exact Hodges-Lehmann 95% interval for Base/SC (shared implementation)."""
+    return hodges_lehmann_ratio(base_raw, sc_raw)
 
 
 def main():
     csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("bench/data/showdown_results.csv")
     data = OrderedDict()
-    with open(csv_path, "r", encoding="utf-8") as f:
+    with open(csv_path, "r", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
-            data.setdefault(r["name"], {})[r["system"]] = r
+            entry = data.setdefault(r["benchmark_id"], {"name": r["name"], "systems": {}})
+            entry["systems"][r["system"]] = r
     out = []
-    for name, systems in data.items():
+    for _bid, entry in data.items():
+        systems = entry["systems"]
+        name = entry["name"]
         sc = systems.get("NumLang-SC")
         if not sc or sc.get("status") != "SUCCESS":
             continue
@@ -47,7 +47,7 @@ def main():
             st = ratio_stats([int(x) for x in c.get("raw_rounds_ns", "").split(";") if x.strip().isdigit()], scraw)
             if not st:
                 continue
-            lo, hi = st
+            lo, hi = st["ci95_low"], st["ci95_high"]
             if hi < 0.95:
                 reg += 1
                 note.append(f"REG:{comp}({hi:.2f})")
@@ -67,3 +67,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
