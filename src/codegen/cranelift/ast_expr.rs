@@ -2350,19 +2350,13 @@ impl<'a> FunctionTranslationState<'a> {
             }
 
             TypedExpr::Lambda { .. } => {
-                // If unlifted/unspecialized lambda reaches codegen, allocate a 16-byte slot
-                // (fn_ptr + env_ptr)
-                let slot_data = StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 8);
-                let slot = builder.create_sized_stack_slot(slot_data);
-                let slot_addr = builder.ins().stack_addr(types::I64, slot, 0);
-                let zero = self.get_iconst(types::I64, 0, builder);
-                builder
-                    .ins()
-                    .store(MemFlagsData::trusted(), zero, slot_addr, 0);
-                builder
-                    .ins()
-                    .store(MemFlagsData::trusted(), zero, slot_addr, 8);
-                Ok(slot_addr)
+                // First-class closures are only implemented by the MIR backend
+                // (defunctionalization). Reporting this as an unsupported
+                // operation lets the driver fall back instead of emitting a
+                // null function pointer that crashes when called.
+                Err(CodegenError::UnsupportedOp(
+                    "first-class lambda requires the MIR backend".to_string(),
+                ))
             }
 
             TypedExpr::CallIndirect {

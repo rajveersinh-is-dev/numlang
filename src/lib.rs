@@ -15,6 +15,7 @@ pub mod ir;
 pub mod mir;
 pub mod opt;
 pub mod parser;
+pub mod resource;
 pub mod runtime;
 pub mod runtime_input;
 pub mod span;

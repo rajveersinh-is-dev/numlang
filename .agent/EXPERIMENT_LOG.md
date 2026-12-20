@@ -1,0 +1,103 @@
+# Experiment Log
+
+Format: hypothesis -> baseline -> change -> measurement -> decision.
+
+## E-001: Real 95% interval for the benchmark guard
+
+- **Hypothesis**: the guard's `[X_(2), X_(29)]` interval is an order statistic
+  with ~100% coverage, mislabelled as 95%, and index-pairing is unjustified
+  because systems are timed in separate blocks.
+- **Baseline**: `ci_regression_guard.py` at 2e90656; 6 WIN / 6 tie / 10 FOLD,
+  0 regressions; nrev "7.82x [5.94-8.91]".
+- **Change**: exact Hodges-Lehmann 95% interval (Mann-Whitney null, DP over the
+  Gaussian binomial), seeded percentile bootstrap as a cross-check, SC-only
+  folding per contract, minimum-rounds gate, correct one-sided p-value.
+- **Measurement**: live CSV (SHA-256 eaf0bf45...): nrev 7.83x [7.56-8.12],
+  kmp 9.86x [9.32-10.66], nested_stencil 0.97x [0.95-1.00]; 12 evaluated,
+  10 folded, 0 regressions. Independent statistics reviewer reproduced the
+  exact coverage (95.04% at m=n=30) and found no counterexamples.
+- **Decision**: ACCEPTED (pending full suite). Remaining limitation: no
+  multiplicity correction; "tie" is not evidence of equivalence.
+
+## E-002: Global worker budget
+
+- **Hypothesis**: `parallel.rs` uses `available_parallelism()` unclamped, so a
+  compile can occupy the whole machine.
+- **Change**: `src/resource.rs` (80% target, floor(90%) hard ceiling, env caps,
+  memory-budget cap, work-item clamp).
+- **Review finding**: the first version used `ceil` for the ceiling, allowing
+  >90% on many core counts; fixed to `floor`.
+- **Decision**: ACCEPTED after unit tests (5 pass) and review.
+
+## E-003: Remove whole-program clone in distillation
+
+- **Hypothesis**: `build_fused_from_summaries` clones the entire program per
+  synthesis attempt only to expose a synthetic return type.
+- **Change**: `return_ty_overrides` map consulted after real functions
+  (preserving the old lookup order).
+- **Status**: ACCEPTED by review (SAFE); measurement pending.
+
+## E-004: Memoize homeomorphic embedding
+
+- **Hypothesis**: `is_embedded` revisits the same (t1,t2) pairs exponentially
+  on shared terms.
+- **Change**: memo table per top-level query; pure predicate, acyclic terms.
+- **Measurements**: fast_whistle_tests 6/6 pass (includes a reference
+  implementation comparison and a throughput test).
+- **Decision**: ACCEPTED by review (SAFE).
+
+## E-005: MinGW linking fallback
+
+- **Hypothesis**: Windows hosts without MSVC + Windows SDK cannot link NumLang
+  output at all, making end-to-end tests unrunnable.
+- **Change**: when the MSVC-style path is unavailable, link with a MinGW-w64
+  driver (`-nostartfiles -Wl,-e,mainCRTStartup -Wl,--stack,16777216 -lkernel32`).
+- **Measurement**: array_math_tests 8/8 pass (previously all 8 failed with
+  "Linker executable not found"); clbg spectral_norm passes.
+- **Decision**: ACCEPTED.
+
+## E-006: Latent overflow in the term interner
+
+- **Symptom**: `spectral_norm` supercompilation panicked with "attempt to add
+  with overflow" at `term.rs` size computation (debug build).
+- **Root cause**: tree size of a shared DAG grows exponentially; stored in
+  `usize` with plain addition.
+- **Change**: saturating size/depth arithmetic + regression test
+  (`saturation_tests`).
+- **Decision**: ACCEPTED; `spectral_norm` correctness test passes.
+
+## E-007: Pre-existing lambda-call crash (environment)
+
+- `fn main() -> i64 { let f: fn(i64)->i64 = |x| x+5; return f(10); }` crashes
+  with 0xC0000005 on both this branch and unmodified `master` (built in an
+  isolated worktree), while named function pointers work. Three
+  `defunctionalize_deforestation_tests` execution tests fail for this reason.
+- **Decision**: record as pre-existing; not caused by this work.
+
+## E-008: Restore symbolic order-2 recurrence lowering
+
+- **Symptom**: `general_recurrence_tests` expected `Call(__numlang_linear_rec2, 5 args)` but the solver returned `None`; the comment claimed no codegen handler existed.
+- **Finding**: both Cranelift (`mir_emit.rs:772`) and LLVM handlers exist; the emission had been removed. Restored.
+- **Safety**: under a modular reduction, sample-fitted order-2 recurrences can be residues of a matrix power. New `solve_recurrence_without_linear_rec` is used in modular loops so only modulus-carrying forms are derived; structural n-way solving keeps the modular intrinsic.
+- **Evidence**: `general_recurrence_tests` 3/3 (incl. native execution), `runtime_computation_audit` 7/7, coupled/closed-form/polynomial/mutual suites all green.
+
+## E-009: First-class closures via MIR fallback
+
+- **Symptom**: any lambda called indirectly crashed with 0xC0000005 (defun execution tests, generic HOF, stress fuzz). Reproduced on master.
+- **Finding**: the AST backend lowers a lambda to a null fn pointer (no closure conversion); `CallIndirect` calls the slot directly. The MIR backend implements closures by defunctionalization.
+- **Change**: the AST Lambda arm reports `UnsupportedOp`; the driver retries that specific error through MIR lowering. Named function pointers keep the AST path.
+- **Evidence**: defunctionalize_deforestation 7/7, generic_tests 4/4, differential stress fuzz smoke passes (failed on master), array_math 8/8, higher_order 4/4, codegen 6/6.
+
+## E-010: Whole-branch compile-time A/B (quick mode)
+
+- Method: `COMPILE_TIME_QUICK=1 cargo test --test compile_time_benchmarks`, isolated master worktree vs branch, same host, sequential.
+- Result: total SC-specialize time 488.5 ms (master) vs 493.6 ms (branch), 0.99x; per-workload deltas 0.90x-1.09x. With 5 rounds this is noise.
+- Decision: no compile-time win claimed; the changes are asymptotic/memory/correctness improvements. A full 30-round A/B was started to replace this measurement.
+
+## E-011: Full compile-time A/B (30 rounds, alternating runs)
+
+- Method: full `compile_time_benchmarks` on master and branch, alternating order, 5 master runs and 6 branch runs, compared by the median of per-run medians.
+- Result: total SC-specialize time 496.4 ms (master) vs 486.8 ms (branch) = **1.020x**; branch faster on 17/18 workloads.
+- Per-workload range: 1.003x (sum_map) to 1.090x (map_map, pow2_mod).
+- **Regression**: `tree_flip` 102.8 ms -> 106.8 ms (0.946x), consistent across runs including after the memo scratch change. Suspected causes: emitting both arms of `Select` during residualization (correctness fix), the `is_safe_to_speculate` walk, or memo hash overhead on very large shared terms. Open in the backlog.
+- Decision: overall compile-time improvement is small but consistent; tree_flip needs a profile-guided follow-up before any stronger claim.

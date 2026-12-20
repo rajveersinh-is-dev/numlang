@@ -478,6 +478,30 @@ pub fn solve_recurrence(
     num_iters: SymTermId,
     interner: &mut TermInterner,
 ) -> Option<SymTermId> {
+    solve_recurrence_impl(samples, num_iters, interner, true)
+}
+
+/// Like [`solve_recurrence`], but never emits the non-modular order-2/order-3
+/// recurrence intrinsics.
+///
+/// Use this when the sequence was observed under a modular reduction: the
+/// samples are residues, so an integer linear recurrence may hold only modulo
+/// the (unknown) modulus.  Verified forms that carry their own modulus (the
+/// linear-mod case) are still returned.
+pub fn solve_recurrence_without_linear_rec(
+    samples: &[i64],
+    num_iters: SymTermId,
+    interner: &mut TermInterner,
+) -> Option<SymTermId> {
+    solve_recurrence_impl(samples, num_iters, interner, false)
+}
+
+fn solve_recurrence_impl(
+    samples: &[i64],
+    num_iters: SymTermId,
+    interner: &mut TermInterner,
+    allow_linear_rec: bool,
+) -> Option<SymTermId> {
     if samples.len() < 3 {
         return None;
     }
@@ -656,13 +680,15 @@ pub fn solve_recurrence(
     }
 
     // Order-2 linear recurrence: s_k = c1 * s_{k-1} + c2 * s_{k-2} (Fibonacci, Lucas, coupled systems)
-    if let Some(res) = solve_order2_recurrence(samples, num_iters, interner) {
-        return Some(res);
-    }
+    if allow_linear_rec {
+        if let Some(res) = solve_order2_recurrence(samples, num_iters, interner) {
+            return Some(res);
+        }
 
-    // Order-3 linear recurrence: s_k = c1 * s_{k-1} + c2 * s_{k-2} + c3 * s_{k-3} (Tribonacci)
-    if let Some(res) = solve_order3_recurrence(samples, num_iters, interner) {
-        return Some(res);
+        // Order-3 linear recurrence: s_k = c1 * s_{k-1} + c2 * s_{k-2} + c3 * s_{k-3} (Tribonacci)
+        if let Some(res) = solve_order3_recurrence(samples, num_iters, interner) {
+            return Some(res);
+        }
     }
 
     None
@@ -755,9 +781,18 @@ pub fn solve_order2_recurrence(
         }
     }
 
-    // No codegen handler exists for symbolic order-2 recurrence intrinsics.
-    // Fall back to the loop instead of emitting an unhandleable call.
-    None
+    // Symbolic iteration count: emit the runtime order-2 recurrence helper.
+    // It is lowered symmetrically by Cranelift (mir_emit) and LLVM
+    // (llvm_backend) as s_n = c1*s_{n-1} + c2*s_{n-2}, s_0, s_1.
+    let c1_term = interner.intern_int(c1);
+    let c2_term = interner.intern_int(c2);
+    let s0_term = interner.intern_int(s0);
+    let s1_term = interner.intern_int(s1);
+    Some(interner.intern_call(
+        "__numlang_linear_rec2".to_string(),
+        vec![c1_term, c2_term, s0_term, s1_term, num_iters],
+        Type::I64,
+    ))
 }
 
 /// Solves coupled 2-variable linear recurrences:

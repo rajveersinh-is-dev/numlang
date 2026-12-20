@@ -50,3 +50,6 @@ jobs:
 
       - name: Run CI Runtime Regression Guard
         run: python scripts/ci_regression_guard.py
+
+      - name: Run Benchmark Statistics Unit Tests
+        run: python scripts/test_ci_regression_guard.py

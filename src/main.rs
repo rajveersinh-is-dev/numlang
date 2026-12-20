@@ -578,8 +578,18 @@ fn compile_program_to_obj_bytes(
                 numlang::codegen::compile_mir_to_obj(&mir)
                     .map_err(|e| miette::miette!("Codegen error: {}", e))
             } else {
-                numlang::codegen::compile_to_obj_with_opt(typed_program, false)
-                    .map_err(|e| miette::miette!("Codegen error: {}", e))
+                match numlang::codegen::compile_to_obj_with_opt(typed_program, false) {
+                    Ok(bytes) => Ok(bytes),
+                    // The AST backend delegates constructs it does not lower
+                    // (currently first-class closures) to the MIR backend,
+                    // which implements them via defunctionalization.
+                    Err(numlang::codegen::CodegenError::UnsupportedOp(_)) => {
+                        let mir = numlang::mir::lower::lower_program(typed_program);
+                        numlang::codegen::compile_mir_to_obj(&mir)
+                            .map_err(|e| miette::miette!("Codegen error: {}", e))
+                    }
+                    Err(e) => Err(miette::miette!("Codegen error: {}", e)),
+                }
             }
         }
         Backend::Llvm => {

@@ -367,7 +367,6 @@ impl<'a> FunctionTranslationState<'a> {
                             };
                             *m == expected
                         }
-                        TypedExpr::Ident { name, .. } => name == "mask",
                         _ => false,
                     };
                     if is_mask {

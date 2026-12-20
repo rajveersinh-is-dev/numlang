@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Clone, Error)]
 pub enum LinkerError {
-    #[error("Linker executable not found. Ensure rust-lld.exe, MSVC link.exe, or cc/clang is available.")]
+    #[error("Linker executable not found. Ensure rust-lld.exe, MSVC link.exe, or cc/clang/gcc is available.")]
     LinkerNotFound,
 
     #[error("Windows SDK / kernel32.lib not found.")]
@@ -397,9 +397,77 @@ fn get_entry_bench_obj() -> Option<&'static Path> {
         .as_deref()
 }
 
+/// Finds a GNU-style C toolchain usable as a Windows linker.
+///
+/// Only candidates whose target triple is MinGW-w64 are accepted: a
+/// clang that targets MSVC would reject the GNU driver flags used below.
+fn find_gnu_cc() -> Option<&'static str> {
+    ["gcc", "cc", "clang"].into_iter().find(|&c| {
+        Command::new(c)
+            .arg("-dumpmachine")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("mingw"))
+            .unwrap_or(false)
+    })
+}
+
+/// Links a COFF object with a GNU toolchain (MinGW-w64 import libraries).
+///
+/// The Cranelift backend emits the `mainCRTStartup` entry point itself, so no
+/// C runtime startup files are needed (`-nostartfiles`).  Only `kernel32` is
+/// imported explicitly; the MinGW driver adds its own runtime libraries.
+fn link_windows_gnu(cc: &str, obj_path: &Path, exe_path: &Path) -> Result<(), LinkerError> {
+    let bench_mode = std::env::var("NUMLANG_BENCH").is_ok();
+    let runtime_obj_path = if bench_mode {
+        get_entry_bench_obj()
+    } else {
+        get_runtime_stub_obj()
+    };
+
+    let mut cmd = Command::new(cc);
+    cmd.arg("-nostartfiles");
+    cmd.arg(obj_path);
+    if let Some(ro) = runtime_obj_path {
+        cmd.arg(ro);
+    }
+    cmd.arg("-o");
+    cmd.arg(exe_path);
+    cmd.arg("-Wl,-e,mainCRTStartup");
+    // Match the MSVC path's explicit stack reservation so deeply recursive
+    // programs behave the same under both linkers.
+    cmd.arg("-Wl,--stack,16777216");
+    cmd.arg("-lkernel32");
+
+    let output = cmd.output().map_err(|e| LinkerError::LinkFailed {
+        message: format!("{}: {}", cc, e),
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(LinkerError::LinkFailed {
+            message: format!("{} ({}):\n{}\n{}", cc, output.status, stderr, stdout),
+        });
+    }
+
+    Ok(())
+}
+
 pub fn link_windows(obj_path: &Path, exe_path: &Path) -> Result<(), LinkerError> {
-    let linker = find_windows_linker().ok_or(LinkerError::LinkerNotFound)?;
+    let linker = find_windows_linker();
     let sdk_dirs = find_windows_sdk_lib_dirs();
+
+    // Portable fallback: a GNU toolchain (MinGW-w64 gcc/clang) can link the
+    // COFF object directly against the MinGW import libraries, which removes
+    // the hard dependency on an MSVC installation + Windows SDK.  Use it only
+    // when the MSVC-style path is unavailable.
+    if linker.is_none() || sdk_dirs.is_empty() {
+        if let Some(cc) = find_gnu_cc() {
+            return link_windows_gnu(cc, obj_path, exe_path);
+        }
+    }
+
+    let linker = linker.ok_or(LinkerError::LinkerNotFound)?;
     if sdk_dirs.is_empty() {
         return Err(LinkerError::WindowsSdkNotFound);
     }
