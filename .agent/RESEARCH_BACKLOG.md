@@ -134,3 +134,13 @@ REJECTED.
     function name `f` that is not a declared local (closure-conversion bug), not the
     call lowering. The AST codegen now delegates unsupported lambdas to MIR at the
     library entry point.
+
+32b. **ROOT CAUSE FOUND - function-typed captures are missing (closure stub FnPtr).**
+    `collect_free_variables` (typecheck/checker.rs:4270-4274) recurses into call
+    *arguments* but not the callee string, so `|x| f(g(x))` captures nothing and the
+    stub has no `f`/`g` locals; lowering then emits `FnPtr("f")` (lower.rs:181-197).
+    Recommended fix: push the callee name too (variables and functions live in
+    separate maps, so real function names are filtered out by lookup_variable).
+    Complementary: hodistill.rs:424-430 resets captures to empty after unfolding and
+    should recompute them. Test plan: checker-level capture assertion, stub-param
+    assertion, end-to-end compose/make_pipeline, defunctionalization payload tests.
