@@ -177,8 +177,9 @@ pub struct Cli {
 
     #[arg(
         long = "threads",
+        global = true,
         default_value = "0",
-        help = "Number of worker threads for parallel supercompilation (0 for auto)"
+        help = "Worker threads for supercompilation Pass 2 (0 = sequential, the default; clamped by the resource budget)"
     )]
     pub threads: usize,
 
@@ -546,6 +547,7 @@ fn compile_program_to_obj_bytes(
     parallel_residualize: bool,
     cache_dir: &Path,
     no_cache: bool,
+    threads: usize,
 ) -> Result<Vec<u8>> {
     let opt: numlang::codegen::OptLevel = opt_level
         .parse()
@@ -565,12 +567,13 @@ fn compile_program_to_obj_bytes(
     match backend {
         Backend::Cranelift => {
             if supercompile || mode != numlang::mir::supercompiler::SupercompileMode::Classic {
-                numlang::codegen::compile_supercompiled_to_obj_with_cache(
+                numlang::codegen::cranelift::compile_supercompiled_to_obj_with_cache_and_threads(
                     typed_program,
                     mode,
                     mrsc_objective,
                     parallel_residualize,
                     opt_cache.as_ref(),
+                    threads,
                 )
                 .map_err(|e| miette::miette!("Codegen error: {}", e))
             } else if use_mir {
@@ -596,12 +599,13 @@ fn compile_program_to_obj_bytes(
             let mut mir = numlang::mir::lower::lower_program(typed_program);
             mir.enforce_runtime_computation = true;
             if supercompile || mode != numlang::mir::supercompiler::SupercompileMode::Classic {
-                numlang::mir::supercompiler::supercompile_mir_program_with_cache(
+                numlang::mir::supercompiler::supercompile_mir_program_with_cache_and_threads(
                     &mut mir,
                     mode,
                     mrsc_objective,
                     parallel_residualize,
                     opt_cache.as_ref(),
+                    threads,
                 );
             }
             let mut compiler = numlang::codegen::LlvmCompiler::new(opt);
@@ -625,6 +629,7 @@ fn build_executable(
     parallel_residualize: bool,
     cache_dir: &Path,
     no_cache: bool,
+    threads: usize,
 ) -> Result<()> {
     let obj_bytes = compile_program_to_obj_bytes(
         typed_program,
@@ -637,6 +642,7 @@ fn build_executable(
         parallel_residualize,
         cache_dir,
         no_cache,
+        threads,
     )?;
 
     let temp_dir = std::env::temp_dir();
@@ -673,6 +679,7 @@ fn handle_run(
     parallel_residualize: bool,
     cache_dir: &Path,
     no_cache: bool,
+    threads: usize,
 ) -> Result<()> {
     let (_, mut typed_program) = compile_source_to_typed(file)?;
     numlang::compiler::distill_and_optimize(
@@ -707,6 +714,7 @@ fn handle_run(
         parallel_residualize,
         cache_dir,
         no_cache,
+        threads,
     )?;
 
     let status = Command::new(&temp_exe)
@@ -742,6 +750,7 @@ fn handle_build(
     parallel_residualize: bool,
     cache_dir: &Path,
     no_cache: bool,
+    threads: usize,
 ) -> Result<()> {
     let (_, mut typed_program) = compile_source_to_typed(file)?;
     numlang::compiler::distill_and_optimize(
@@ -764,6 +773,7 @@ fn handle_build(
         parallel_residualize,
         cache_dir,
         no_cache,
+        threads,
     )?;
 
     if let Some(ref obj_path) = emit_obj {
@@ -966,6 +976,7 @@ fn real_main() -> Result<()> {
                     parallel_residualize,
                     &cache_dir,
                     no_cache,
+                    cli.threads,
                 );
             }
             Commands::Build {
@@ -1003,6 +1014,7 @@ fn real_main() -> Result<()> {
                     parallel_residualize,
                     &cache_dir,
                     no_cache,
+                    cli.threads,
                 );
             }
             Commands::Check { file } => return handle_check(&file),
@@ -1138,12 +1150,13 @@ fn real_main() -> Result<()> {
         } else {
             None
         };
-        numlang::mir::supercompiler::supercompile_mir_program_with_cache(
+        numlang::mir::supercompiler::supercompile_mir_program_with_cache_and_threads(
             &mut mir_program,
             cli.mode.into(),
             &cli.mrsc_objective,
             cli.parallel_residualize,
             opt_cache.as_ref(),
+            cli.threads,
         );
         println!("{:#?}", mir_program);
         return Ok(());
@@ -1214,12 +1227,13 @@ fn real_main() -> Result<()> {
         } else {
             None
         };
-        let stats = numlang::mir::supercompiler::supercompile_mir_program_with_cache(
+        let stats = numlang::mir::supercompiler::supercompile_mir_program_with_cache_and_threads(
             &mut mir_program,
             effective_mode,
             &cli.mrsc_objective,
             cli.parallel_residualize,
             opt_cache.as_ref(),
+            cli.threads,
         );
         println!("{}", stats);
         println!("  residual blocks:   {}", stats.residual_block_count);
@@ -1231,10 +1245,13 @@ fn real_main() -> Result<()> {
         let orig_mir = numlang::mir::lower::lower_program(&typed_program);
         let mut sc_mir = orig_mir.clone();
         sc_mir.enforce_runtime_computation = true;
-        numlang::mir::supercompiler::supercompile_mir_program_with_mode(
+        numlang::mir::supercompiler::supercompile_mir_program_with_cache_and_threads(
             &mut sc_mir,
             effective_mode,
             &cli.mrsc_objective,
+            false,
+            None,
+            cli.threads,
         );
         match numlang::mir::supercompiler::verify_program_equivalence(&orig_mir, &sc_mir) {
             Ok(certs) => {
@@ -1278,6 +1295,7 @@ fn real_main() -> Result<()> {
             cli.parallel_residualize,
             &cli.cache_dir,
             cli.no_cache,
+            cli.threads,
         )?;
 
         if let Some(ref obj_path) = cli.emit_obj {

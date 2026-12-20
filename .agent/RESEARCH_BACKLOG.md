@@ -168,3 +168,11 @@ REJECTED.
      clean, equivalence 3/3, deep recursion 6/6, supercompiler 5/5. NEXT (step 7):
      plumb `threads` from src/main.rs through codegen so `--threads N` reaches the
      new entry point, and update the help text (0 = sequential).
+
+20d. **Step 7 DONE - `--threads` is wired.** Global CLI flag (0 = sequential default),
+     threaded through main.rs and the Cranelift codegen wrapper to
+     `supercompile_mir_program_with_cache_and_threads`. Orchestrator-verified:
+     fmt/clippy clean, equivalence 3/3, supercompiler 5/5, and tree_flip object
+     bytes identical for --threads 0 vs 4 (SHA-256 523169d6...).
+     NEXT (step 6/8): delegate `supercompile_mir_program_parallel` to the production
+     path and migrate its two integration tests; then a complete suite run.
