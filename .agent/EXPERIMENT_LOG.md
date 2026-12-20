@@ -225,3 +225,14 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   closed form 7/7, wave1 8/8 (+1 ignored), wave2 7/7; fmt/clippy clean.
 - Next bottleneck: still driving; the follow-up lead is sharing one elimination across
   the homogeneous and affine right-hand sides in subset search.
+
+## E-028: Shared elimination across homogeneous/affine RHS
+
+- Lead from E-027. detect_nway_linear_system row-reduced the same matrix twice.
+- Change: solve_gaussian_pair eliminates [A | 1 | target] once, derives both answers
+  with independent verification; overflow falls back to the original solvers. New
+  4000-system differential unit test.
+- Evidence: 24/24 objects byte-identical; stream_take driving median 1045.9 -> 889.5 ms
+  (-15.0%, 9 interleaved runs); general 3/3, polynomial 11/11, coupled 16/16,
+  closed form 7/7, wave1 8/8, wave2 7/7; fmt/clippy clean.
+- Cumulative on stream_take driving since E-027 start: 1244.9 -> 889.5 ms (-28.5%).

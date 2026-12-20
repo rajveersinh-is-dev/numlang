@@ -514,6 +514,221 @@ fn solve_gaussian_integer(equations: &[Vec<i64>], targets: &[i64]) -> Option<Vec
     Some(res)
 }
 
+/// Result of [`solve_gaussian_pair`].
+enum GaussianPair {
+    Solved {
+        /// Solution of `A x = target` (the homogeneous attempt).
+        hom: Option<Vec<i64>>,
+        /// Solution of `[A | 1] y = target`, computed only when `hom` is `None`.
+        aff: Option<Vec<i64>>,
+    },
+    /// The shared elimination overflowed; the caller must replay the
+    /// independent solvers to preserve their conservative behaviour.
+    Overflow,
+}
+
+/// Outcome of deriving the homogeneous answer from the shared reduction.
+enum HomOutcome {
+    Solved(Option<Vec<i64>>),
+    Overflow,
+}
+
+/// Solve `A x = target` and `[A | 1] y = target` from one row reduction.
+///
+/// The affine system is the homogeneous one with a single extra unknown whose
+/// column is all ones, and both share the same right-hand side.  We eliminate
+/// the augmented matrix `[A | 1 | target]` exactly once, then back-substitute
+/// and verify each right-hand side separately.  Row scaling by a nonzero
+/// integer preserves exact divisibility and the solution of a triangular
+/// system, so the homogeneous answer is the one the dedicated solver would
+/// produce.  If the shared elimination overflows we return
+/// [`GaussianPair::Overflow`] and the caller replays the original solvers.
+fn solve_gaussian_pair(equations: &[Vec<i64>], targets: &[i64]) -> GaussianPair {
+    let m = equations.len();
+    if m == 0 {
+        return GaussianPair::Solved {
+            hom: None,
+            aff: None,
+        };
+    }
+    let n = equations[0].len();
+    // Row layout: [ A (0..n) | ones (n) | target (n+1) ].
+    let rhs = n + 1;
+    let width = n + 2;
+
+    let mut aug: Vec<Vec<i128>> = Vec::with_capacity(m);
+    for i in 0..m {
+        let mut row = Vec::with_capacity(width);
+        for &val in &equations[i] {
+            row.push(val as i128);
+        }
+        row.push(1);
+        row.push(targets[i] as i128);
+        aug.push(row);
+    }
+
+    let mut pivot_row = 0usize;
+    let mut pivot_cols: Vec<(usize, usize)> = Vec::new();
+
+    for col in 0..=n {
+        if pivot_row >= m {
+            break;
+        }
+        let Some(r) = (pivot_row..m).find(|&r| aug[r][col] != 0) else {
+            continue;
+        };
+        let pr = pivot_row;
+        aug.swap(pr, r);
+        let p_val = aug[pr][col];
+        pivot_cols.push((pr, col));
+        pivot_row = pr + 1;
+        if pivot_row == width - 1 {
+            break;
+        }
+
+        let pivot_vals: Vec<i128> = aug[pr][col..width].to_vec();
+        for row in aug.iter_mut().skip(pr + 1) {
+            if row[col] == 0 {
+                continue;
+            }
+            let factor = row[col];
+            for (offset, &p_c) in pivot_vals.iter().enumerate() {
+                let j = col + offset;
+                let (Some(term1), Some(term2)) =
+                    (row[j].checked_mul(p_val), p_c.checked_mul(factor))
+                else {
+                    return GaussianPair::Overflow;
+                };
+                let Some(diff) = term1.checked_sub(term2) else {
+                    return GaussianPair::Overflow;
+                };
+                row[j] = diff;
+            }
+            let mut g: i128 = 0;
+            for &val in &row[col..width] {
+                g = gcd(g, val);
+            }
+            if g > 1 {
+                for val in &mut row[col..width] {
+                    *val /= g;
+                }
+            }
+        }
+    }
+
+    // Homogeneous right-hand side: use only the pivots on A's own columns.
+    match solve_homogeneous_from_reduced(&aug, &pivot_cols, n, rhs) {
+        HomOutcome::Overflow => GaussianPair::Overflow,
+        HomOutcome::Solved(Some(sol)) => GaussianPair::Solved {
+            hom: Some(sol),
+            aff: None,
+        },
+        HomOutcome::Solved(None) => {
+            let aff = solve_affine_from_eliminated(&aug, &pivot_cols, n);
+            GaussianPair::Solved { hom: None, aff }
+        }
+    }
+}
+
+/// Back-substitute and verify the homogeneous right-hand side on the shared
+/// reduction.  `aug` is the reduced `[A | 1 | target]` matrix, so the target is
+/// at index `rhs` and the extra unit column is ignored here.
+fn solve_homogeneous_from_reduced(
+    aug: &[Vec<i128>],
+    pivot_cols: &[(usize, usize)],
+    n: usize,
+    rhs: usize,
+) -> HomOutcome {
+    let mut sol = vec![0i128; n];
+    for &(r, c) in pivot_cols.iter().rev() {
+        if c >= n {
+            continue;
+        }
+        let mut b = aug[r][rhs];
+        for j in (c + 1)..n {
+            let Some(prod) = aug[r][j].checked_mul(sol[j]) else {
+                return HomOutcome::Overflow;
+            };
+            let Some(next) = b.checked_sub(prod) else {
+                return HomOutcome::Overflow;
+            };
+            b = next;
+        }
+        let coeff = aug[r][c];
+        if coeff == 0 || b % coeff != 0 {
+            return HomOutcome::Solved(None);
+        }
+        sol[c] = b / coeff;
+    }
+
+    for row in aug {
+        let mut residual: i128 = 0;
+        for j in 0..n {
+            let Some(prod) = row[j].checked_mul(sol[j]) else {
+                return HomOutcome::Overflow;
+            };
+            let Some(next) = residual.checked_add(prod) else {
+                return HomOutcome::Overflow;
+            };
+            residual = next;
+        }
+        if residual != row[rhs] {
+            return HomOutcome::Solved(None);
+        }
+    }
+
+    let mut res = Vec::with_capacity(n);
+    for val in sol {
+        if val > i64::MAX as i128 || val < i64::MIN as i128 {
+            return HomOutcome::Solved(None);
+        }
+        res.push(val as i64);
+    }
+    HomOutcome::Solved(Some(res))
+}
+
+/// Finish the affine solve from the shared elimination state.
+fn solve_affine_from_eliminated(
+    aug: &[Vec<i128>],
+    pivot_cols: &[(usize, usize)],
+    n: usize,
+) -> Option<Vec<i64>> {
+    let rhs = n + 1;
+    let mut sol = vec![0i128; n + 1];
+    for &(r, c) in pivot_cols.iter().rev() {
+        let mut b = aug[r][rhs];
+        for j in (c + 1)..=n {
+            let prod = aug[r][j].checked_mul(sol[j])?;
+            b = b.checked_sub(prod)?;
+        }
+        let coeff = aug[r][c];
+        if coeff == 0 || b % coeff != 0 {
+            return None;
+        }
+        sol[c] = b / coeff;
+    }
+
+    for row in aug {
+        let mut residual: i128 = 0;
+        for (j, &val) in row.iter().take(n + 1).enumerate() {
+            let prod = val.checked_mul(sol[j])?;
+            residual = residual.checked_add(prod)?;
+        }
+        if residual != row[rhs] {
+            return None;
+        }
+    }
+
+    let mut res = Vec::with_capacity(n + 1);
+    for val in sol {
+        if val > i64::MAX as i128 || val < i64::MIN as i128 {
+            return None;
+        }
+        res.push(val as i64);
+    }
+    Some(res)
+}
+
 /// Given n sample trajectories (each a &[i64]), attempt to fit the N-way
 /// first-order linear system x(k) = A * x(k-1) + c.
 /// Uses Cramer's rule / integer Gaussian elimination for small N (N ≤ 8).
@@ -600,9 +815,19 @@ pub fn detect_nway_linear_system(trajectories: &[Vec<i64>]) -> Option<NWayLinear
             }
         }
 
-        // Method 3: Fallback Gaussian elimination (homogeneous) for rank-deficient states
+        // Methods 3 & 4: Fallback Gaussian elimination for rank-deficient
+        // states.  The row reduction of the coefficient matrix is shared: the
+        // affine system is the homogeneous one with an extra unit column, so we
+        // eliminate once and solve the two right-hand sides separately.  The
+        // homogeneous attempt is still tried first and the affine attempt is
+        // only consulted when it fails.
         if row_solved.is_none() {
-            if let Some(sol) = solve_gaussian_integer(&x_prev_hom, &target) {
+            let pair = solve_gaussian_pair(&x_prev_hom, &target);
+            let hom_sol = match &pair {
+                GaussianPair::Solved { hom, .. } => hom.clone(),
+                GaussianPair::Overflow => solve_gaussian_integer(&x_prev_hom, &target),
+            };
+            if let Some(sol) = hom_sol {
                 let mut valid = true;
                 for k in 0..num_steps {
                     let mut pred: i64 = 0;
@@ -618,30 +843,31 @@ pub fn detect_nway_linear_system(trajectories: &[Vec<i64>]) -> Option<NWayLinear
                     row_solved = Some((sol, 0i64));
                 }
             }
-        }
-
-        // Method 4: Fallback Gaussian elimination (affine)
-        if row_solved.is_none() {
-            if let Some(sol) = solve_gaussian_integer(&x_prev_aff, &target) {
-                let a_row = sol[0..n].to_vec();
-                let c_val = sol[n];
-                let mut valid = true;
-                for k in 0..num_steps {
-                    let mut pred: i64 = c_val;
-                    for j in 0..n {
-                        pred = pred.wrapping_add(a_row[j].wrapping_mul(x_prev_hom[k][j]));
+            if row_solved.is_none() {
+                let aff_sol = match &pair {
+                    GaussianPair::Solved { aff, .. } => aff.clone(),
+                    GaussianPair::Overflow => solve_gaussian_integer(&x_prev_aff, &target),
+                };
+                if let Some(sol) = aff_sol {
+                    let a_row = sol[0..n].to_vec();
+                    let c_val = sol[n];
+                    let mut valid = true;
+                    for k in 0..num_steps {
+                        let mut pred: i64 = c_val;
+                        for j in 0..n {
+                            pred = pred.wrapping_add(a_row[j].wrapping_mul(x_prev_hom[k][j]));
+                        }
+                        if pred != target[k] {
+                            valid = false;
+                            break;
+                        }
                     }
-                    if pred != target[k] {
-                        valid = false;
-                        break;
+                    if valid {
+                        row_solved = Some((a_row, c_val));
                     }
-                }
-                if valid {
-                    row_solved = Some((a_row, c_val));
                 }
             }
         }
-
         let (a_row, c_val) = row_solved?;
         a_matrix.push(a_row);
         c_vector.push(c_val);
@@ -2398,4 +2624,81 @@ pub fn collapse_mutual_array_recurrences(program: &mut MirProgram) -> usize {
         rewrites += 1;
     }
     rewrites
+}
+
+#[cfg(test)]
+mod gaussian_pair_tests {
+    use super::*;
+
+    /// Deterministic xorshift so the test needs no external crates.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> i64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % 41) as i64 - 20
+        }
+    }
+
+    fn affine_equations(a: &[Vec<i64>]) -> Vec<Vec<i64>> {
+        a.iter()
+            .map(|row| {
+                let mut r = row.clone();
+                r.push(1);
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shared_elimination_matches_independent_solvers() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut solved_hom = 0usize;
+        let mut solved_aff = 0usize;
+        let mut overflows = 0usize;
+        for _ in 0..4000 {
+            let m = 1 + (rng.next().unsigned_abs() as usize % 6);
+            let n = 1 + (rng.next().unsigned_abs() as usize % 5);
+            let mut a = vec![vec![0i64; n]; m];
+            // Mix random rows with repeated rows to induce rank deficiency.
+            for i in 0..m {
+                for cell in a[i].iter_mut() {
+                    *cell = rng.next();
+                }
+                if i > 0 && rng.next() % 3 == 0 {
+                    a[i] = a[0].clone();
+                }
+            }
+            let target: Vec<i64> = (0..m).map(|_| rng.next()).collect();
+
+            let hom_ref = solve_gaussian_integer(&a, &target);
+            let aff_eq = affine_equations(&a);
+            let aff_ref = solve_gaussian_integer(&aff_eq, &target);
+
+            match solve_gaussian_pair(&a, &target) {
+                GaussianPair::Overflow => {
+                    overflows += 1;
+                }
+                GaussianPair::Solved { hom, aff } => {
+                    assert_eq!(hom, hom_ref, "homogeneous mismatch for {a:?} {target:?}");
+                    if hom_ref.is_none() {
+                        assert_eq!(aff, aff_ref, "affine mismatch for {a:?} {target:?}");
+                    } else {
+                        assert!(aff.is_none());
+                    }
+                    if hom.is_some() {
+                        solved_hom += 1;
+                    }
+                    if aff.is_some() {
+                        solved_aff += 1;
+                    }
+                }
+            }
+        }
+        // The corpus must actually exercise both success paths.
+        assert!(solved_hom > 0);
+        assert!(solved_aff > 0);
+        let _ = overflows;
+    }
 }
