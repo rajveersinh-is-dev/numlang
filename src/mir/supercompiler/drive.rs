@@ -232,6 +232,9 @@ pub struct SupercompilerDriver<'a> {
     start_time: Instant,
     /// Set when the time budget fires; drives the fallback signal in the tree.
     timed_out: bool,
+    /// Memo for [`TermInterner::is_safe_to_speculate`]: terms are immutable and
+    /// hash-consed, so a term's answer never changes during a drive.
+    speculate_cache: HashMap<SymTermId, bool>,
 }
 
 impl<'a> SupercompilerDriver<'a> {
@@ -288,6 +291,7 @@ impl<'a> SupercompilerDriver<'a> {
             param_refinements: HashMap::new(),
             start_time: Instant::now(),
             timed_out: false,
+            speculate_cache: HashMap::new(),
         }
     }
 
@@ -2925,6 +2929,16 @@ impl<'a> SupercompilerDriver<'a> {
         )
     }
 
+    /// Memoized [`TermInterner::is_safe_to_speculate`] for this drive.
+    fn speculate_cached(&mut self, term: SymTermId) -> bool {
+        if let Some(&cached) = self.speculate_cache.get(&term) {
+            return cached;
+        }
+        let safe = self.interner.is_safe_to_speculate(term);
+        self.speculate_cache.insert(term, safe);
+        safe
+    }
+
     fn extract_tree_return_term(
         &mut self,
         tree: &ProcessTree,
@@ -2959,9 +2973,7 @@ impl<'a> SupercompilerDriver<'a> {
             }
             // Only speculate a branchless select when both arms are free of
             // effects and cannot trap; otherwise keep the call un-specialised.
-            if !self.interner.is_safe_to_speculate(t_then)
-                || !self.interner.is_safe_to_speculate(t_else)
-            {
+            if !self.speculate_cached(t_then) || !self.speculate_cached(t_else) {
                 return None;
             }
             let sel = self

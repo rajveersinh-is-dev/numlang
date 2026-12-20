@@ -123,3 +123,13 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 
 - `test_smt_division_and_remainder_semantics` runs the hand-written DPLL over bit-blasted 64-bit division; it did not finish within 30 minutes locally and previously panicked with budget exhaustion.
 - Assessment: solver incompleteness, not a wrong answer. Fixing needs a real CDCL core or a smaller test width. Open.
+
+## E-016: tree_flip driving-time attribution (dedicated profile)
+
+- Method: `NUMLANG_PROFILE_SUPERCOMPILE=1` + `numlang build --supercompile --no-cache` on `bench/showdown/numlang/tree_flip.nl`, 5 alternating runs per binary, median of per-pass times. (The first attempt was discarded because the specialization cache hid driving entirely; `--no-cache` is mandatory.)
+- Old master (2e90656): total 594.8 ms, driving 293.5 ms.
+- Current master (6166446): total 617.8 ms, driving 305.0 ms (+11.5 ms, +3.9%).
+- Bisect with a reusable worktree: at 711c67c driving was 309.4 ms and at d101ff8 308.1 ms, so the cost entered with d101ff8 (term metrics / Select speculation guard), not with the embedding memo.
+- Fix: memoize `is_safe_to_speculate` per term in the driver (`speculate_cache`; terms are immutable and hash-consed, so an answer cannot change during a drive).
+- After the fix: driving 298.9 ms (+5.4 ms vs old master, ~1.8%), i.e. about 60% of the regression recovered. Remaining delta is small and may be noise at n=5; not claimed as a win.
+- The earlier "9% tree_flip regression" from the whole-pipeline A/B is therefore mostly not in the supercompiler passes; the full-pipeline number was noisier than the profile.

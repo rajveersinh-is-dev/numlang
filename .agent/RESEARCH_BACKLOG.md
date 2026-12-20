@@ -85,3 +85,7 @@ REJECTED.
 30. **OPEN - tree_flip supercompilation time regressed ~9%** in the full A/B (see E-011).
     Profile with NUMLANG_PROFILE_SUPERCOMPILE=1; candidates: Select arm emission,
     is_safe_to_speculate walks, memo hash overhead.
+
+30a. **PARTIALLY FIXED - tree_flip driving cost.** Bisected to d101ff8; the speculation
+    predicate is now memoized per term (driving +11.5ms -> +5.4ms vs old master).
+    Remaining ~1.8% delta needs more runs to distinguish from noise.
