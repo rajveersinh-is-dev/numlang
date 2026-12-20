@@ -55,3 +55,10 @@ count semantics; witness bookkeeping; formatting.
   `cargo test --doc` is clean afterwards.
 - Ignored tests are the documented long-running/pathology cases; none failed.
 - The previously intractable SMT binary now finishes in ~15 s with the CDCL core.
+
+## Full-suite inventory (2026-12-21, after CDCL + memoization)
+
+- `cargo test --no-fail-fast -- --test-threads=2` (3 build jobs): **EXIT 0** -
+  124 test binaries, **733 passed, 0 failed**; doc tests 3 passed.
+- Regenerated bench/data CSVs were restored; working tree clean.
+- This supersedes the earlier partial inventory (658 passed / 1 failed).
