@@ -66,7 +66,7 @@ pub fn supercompile_mir_functions_work_stealing(
                 };
 
                 if !super::func_is_impure(&func) {
-                    let (new_func, stats) = match mode {
+                    let (new_func, mut stats) = match mode {
                         SupercompileMode::Classic => {
                             supercompile_mir_function_with_program(&func, &snapshot)
                         }
@@ -118,10 +118,14 @@ pub fn supercompile_mir_functions_work_stealing(
                         }
                     };
 
-                    let has_uncollapsed_array_loops =
-                        super::func_has_array_writes(&func) && stats.loops_collapsed == 0;
-                    if !has_uncollapsed_array_loops && stats.knots_tied == 0 {
+                    // Same acceptance gate as the sequential driver.  For
+                    // Distill/MRSC modes this is the conservative Classic
+                    // gate (no profitability bonus), so the parallel path can
+                    // never accept a residual the sequential path rejects.
+                    if super::residual_is_acceptable(&func, &new_func, &stats) {
                         func = new_func;
+                    } else {
+                        super::reset_reverted_stats(&mut stats, &func);
                     }
 
                     n_exp.fetch_add(stats.nodes_explored, Ordering::Relaxed);

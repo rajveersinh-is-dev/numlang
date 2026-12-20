@@ -406,33 +406,7 @@ pub fn supercompile_mir_program_with_cache(
                             parallel_residualize,
                             !guard_active,
                         );
-                    let baseline_blocks = func.blocks.len();
-                    let residual_blocks = new_func.blocks.len();
-                    let has_uncollapsed_array_loops =
-                        func_has_array_writes(func) && stats.loops_collapsed == 0;
-                    // Revert if residual is more than 3× the baseline size AND no loops were collapsed
-                    // (if loops were collapsed the size is expected to shrink, not grow)
-                    let code_size_bloat = stats.loops_collapsed == 0
-                        && residual_blocks > 3 * baseline_blocks
-                        && baseline_blocks > 4; // only guard non-trivial functions
-
-                    let uncollapsed_knot = stats.knots_tied > 0;
-                    let has_unreachable = has_reachable_unreachable(&new_func);
-
-                    let cost_model = MrscCostModel::new();
-                    let base_cost =
-                        cost_model.evaluate_function(func, &SupercompilerStats::default());
-                    let sc_cost = cost_model.evaluate_function(&new_func, &stats);
-                    let base_score = cost_model.score(&base_cost, MrscObjective::Speed);
-                    let sc_score = cost_model.score(&sc_cost, MrscObjective::Speed);
-                    let cost_regression = sc_score > base_score;
-
-                    if !has_uncollapsed_array_loops
-                        && !code_size_bloat
-                        && !uncollapsed_knot
-                        && !has_unreachable
-                        && !cost_regression
-                    {
+                    if residual_is_acceptable(func, &new_func, &stats) {
                         *func = new_func;
                     } else {
                         reset_reverted_stats(&mut stats, func);
@@ -731,6 +705,39 @@ pub fn supercompile_mir_program_with_cache(
     total_stats
 }
 
+/// Acceptance gate shared by the sequential and parallel Pass-2 drivers.
+///
+/// Rejects a residual that kept an array loop uncollapsed, bloated the code
+/// without collapsing a loop, left an uncollapsed knot, kept a reachable
+/// `unreachable` block, or is more expensive under the MRSC speed model.
+pub(crate) fn residual_is_acceptable(
+    func: &MirFunction,
+    new_func: &MirFunction,
+    stats: &SupercompilerStats,
+) -> bool {
+    let baseline_blocks = func.blocks.len();
+    let residual_blocks = new_func.blocks.len();
+    let has_uncollapsed_array_loops = func_has_array_writes(func) && stats.loops_collapsed == 0;
+    // Revert if the residual is more than 3x the baseline size and no loop was
+    // collapsed (a collapsed loop is expected to shrink, not grow).
+    let code_size_bloat =
+        stats.loops_collapsed == 0 && residual_blocks > 3 * baseline_blocks && baseline_blocks > 4;
+    let uncollapsed_knot = stats.knots_tied > 0;
+    let has_unreachable = has_reachable_unreachable(new_func);
+
+    let cost_model = MrscCostModel::new();
+    let base_cost = cost_model.evaluate_function(func, &SupercompilerStats::default());
+    let sc_cost = cost_model.evaluate_function(new_func, stats);
+    let cost_regression = cost_model.score(&sc_cost, MrscObjective::Speed)
+        > cost_model.score(&base_cost, MrscObjective::Speed);
+
+    !(has_uncollapsed_array_loops
+        || code_size_bloat
+        || uncollapsed_knot
+        || has_unreachable
+        || cost_regression)
+}
+
 fn has_reachable_unreachable(func: &MirFunction) -> bool {
     use std::collections::{HashSet, VecDeque};
 
@@ -778,7 +785,7 @@ fn is_profitable(stats: &SupercompilerStats, budget: usize, tree: &ProcessTree) 
             || stats.sc_bce_eliminated > 0)
 }
 
-fn reset_reverted_stats(stats: &mut SupercompilerStats, func: &MirFunction) {
+pub(crate) fn reset_reverted_stats(stats: &mut SupercompilerStats, func: &MirFunction) {
     stats.residual_block_count = func.blocks.len();
     stats.residual_stmt_count = func.blocks.iter().map(|b| b.statements.len()).sum();
     stats.knots_tied = 0;
