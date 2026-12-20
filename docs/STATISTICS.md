@@ -64,3 +64,6 @@ Known limitations, deliberately not hidden:
 
     python scripts/ci_regression_guard.py          # guard on the frozen CSV
     python scripts/test_ci_regression_guard.py      # unit + coverage tests
+
+The estimators live in `scripts/bench_stats.py` (single source of truth);
+`ci_regression_guard.py` only handles CSV loading and the decision policy.

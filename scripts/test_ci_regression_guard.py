@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_regression_guard import (
+from bench_stats import (
     BOOTSTRAP_SEED,
     MIN_ROUNDS_FOR_CI,
     calc_ratio_stats,
