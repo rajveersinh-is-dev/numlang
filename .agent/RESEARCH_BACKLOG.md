@@ -153,3 +153,10 @@ REJECTED.
      gate: existing suites unchanged), then add `resolve_worker_count`,
      `run_pass2_parallel` and `supercompile_mir_program_with_cache_and_threads`,
      then plumb the CLI flag. Equivalence tests are specified in the design.
+
+20b. **Step 2 DONE**: Pass-2 body extracted into `supercompile_one_function_pass2`
+     + `accumulate_pass2_stats` (mod.rs:422, 740; sequential loop 357-374).
+     Orchestrator-verified: fmt/clippy clean; supercompiler 5/5, distillation 16/16,
+     runtime audit 7/7. NEXT (step 3): add `resolve_worker_count`,
+     `run_pass2_parallel` and `supercompile_mir_program_with_cache_and_threads`,
+     keeping the default `--threads 0` sequential; then equivalence tests.
