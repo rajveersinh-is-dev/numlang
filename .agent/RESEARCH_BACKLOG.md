@@ -199,3 +199,12 @@ REJECTED.
      Caveat: the two closed-form mutant searches are intractable in the in-tree
      DPLL (>45 min even on baseline) and were not run to completion; a CDCL core
      is required (P2, open).
+
+33. **OPEN - specialization_latency golden values stale (pre-existing at master).**
+    `specialization_is_equivalent_for_generic_programs` fails first on expr_eval:
+    nodes_explored actual 2 vs expected 512 (0.03s). The test pins exact internal
+    counts and residual fingerprints per benchmark. Needs investigation: a 512->2
+    drop may be a legitimate fast path or an under-optimization (e.g. driving being
+    skipped), so do NOT just refresh the goldens. Compare the residual MIR for
+    expr_eval against the expected fingerprint and against the previous release
+    before deciding.
