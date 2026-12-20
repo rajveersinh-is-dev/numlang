@@ -164,3 +164,9 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 ## E-021: Remaining array divergence (open)
 
 - cfa_array_side: base 110/227/48 vs SC 10/24/80 for N=1/3/11. Stores to a[idx] inside a driven loop are lost in the residual (reads return 0). Separate symbolic-heap/array issue, recorded in the backlog.
+
+## E-022: Array stores lost in scalar plan (fixed)
+
+- Cause: `acc_find_loop` checked only rvalue purity; `a[i] = v` has a pure `Use` rvalue but a projected destination, so the loop was replaced and the stores disappeared.
+- Fix: reject plans whose header/body contain projected destinations.
+- Evidence: wave1_pass_soundness_tests 8/8 (one documented ignored test); distillation 16/16; modular form 5/5; coupled 16/16; runtime audit 7/7.
