@@ -506,34 +506,78 @@ impl<'a> SupercompilerDriver<'a> {
         value
     }
 
-    /// Driver-local mirror of [`super::whistle::is_instance_of`] that reads the
-    /// ancestor and current values through the per-node memos. Iteration order
-    /// and short-circuiting are identical to the free function.
+    /// Driver-local mirror of [`super::whistle::is_instance_of`] reading both
+    /// sides through the per-node / per-transition value memos.
+    ///
+    /// The two memo lookups are inlined by hand: at `opt-level = 0` the
+    /// compiler does not inline the `node_value`/`scratch_value` helpers, and
+    /// this loop runs millions of times per benchmark. Iteration order,
+    /// short-circuiting and the returned boolean are exactly the free
+    /// function's.
     fn is_instance_of_memo(&mut self, anc_id: ProcessNodeId, curr: &SymbolicState) -> bool {
         if self.nodes[anc_id.0].state.block != curr.block {
             return false;
         }
-        for idx in 0..self.active_places.len() {
-            if self.node_value(anc_id, idx) != self.scratch_value(idx, curr) {
+        let n = self.active_places.len();
+        let base = anc_id.0 * n;
+        for idx in 0..n {
+            let t_anc = match self.value_memo[base + idx] {
+                Some(cached) => cached,
+                None => {
+                    let value = self.nodes[anc_id.0]
+                        .state
+                        .get_value(&self.active_places[idx]);
+                    self.value_memo[base + idx] = Some(value);
+                    value
+                }
+            };
+            let t_curr = match self.scratch_value_memo[idx] {
+                Some(cached) => cached,
+                None => {
+                    let value = curr.get_value(&self.active_places[idx]);
+                    self.scratch_value_memo[idx] = Some(value);
+                    value
+                }
+            };
+            if t_anc != t_curr {
                 return false;
             }
         }
         true
     }
 
-    /// Driver-local mirror of [`super::whistle::state_embeds`] that reads the
-    /// ancestor and current values through the per-node memos. Keeps the exact
-    /// iteration order, `ConstInt` handling, size/depth filters and
-    /// `any_embedded` logic of the free function.
+    /// Driver-local mirror of [`super::whistle::state_embeds`] reading both
+    /// sides through the per-node / per-transition value memos, with the memo
+    /// lookups inlined by hand for the same reason as
+    /// [`Self::is_instance_of_memo`]. `ConstInt` handling, size/depth filters
+    /// and the `any_embedded` logic are kept verbatim.
     fn state_embeds_memo(&mut self, anc_id: ProcessNodeId, curr: &SymbolicState) -> bool {
         if self.nodes[anc_id.0].state.block != curr.block {
             return false;
         }
+        let n = self.active_places.len();
+        let base = anc_id.0 * n;
         let mut any_embedded = false;
-        for idx in 0..self.active_places.len() {
-            if let (Some(t_anc), Some(t_curr)) =
-                (self.node_value(anc_id, idx), self.scratch_value(idx, curr))
-            {
+        for idx in 0..n {
+            let t_anc = match self.value_memo[base + idx] {
+                Some(cached) => cached,
+                None => {
+                    let value = self.nodes[anc_id.0]
+                        .state
+                        .get_value(&self.active_places[idx]);
+                    self.value_memo[base + idx] = Some(value);
+                    value
+                }
+            };
+            let t_curr = match self.scratch_value_memo[idx] {
+                Some(cached) => cached,
+                None => {
+                    let value = curr.get_value(&self.active_places[idx]);
+                    self.scratch_value_memo[idx] = Some(value);
+                    value
+                }
+            };
+            if let (Some(t_anc), Some(t_curr)) = (t_anc, t_curr) {
                 // Fast O(1) identity check via canonical hash-consing:
                 // if term IDs are identical, t_anc trivially embeds in t_curr!
                 if t_anc == t_curr {

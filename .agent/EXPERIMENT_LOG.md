@@ -304,3 +304,15 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   rejections it enables.
 - Decision: REVERTED. Sound but unprofitable. A prefilter would need to be cheaper
   than the scan it avoids (e.g., cached at state construction only when free).
+
+## E-034: Inline memo lookups in whistle hot loops (accepted); sparse iteration rejected
+
+- Counts: state_embeds 2,256/3,723, is_instance_of 4,756/19,178, get_value >=20k capped on
+  hofstadter/expr_eval; active places 22/243/164 and env sizes 16/241/67.
+- REJECTED: sparse iteration over present env entries (expr_eval +9.5%; hofstadter
+  -16.8%) - per-entry hash lookups cost more than skipped memo reads.
+- ACCEPTED: hoist the memo base index and inline both lookups in
+  is_instance_of_memo/state_embeds_memo (dense order, semantics verbatim).
+- Evidence: full suite 735 passed / 0 failed; 23/23 objects and stats identical;
+  5-pair profiles expr_eval -0.05%, hofstadter -4.04%, stream_take -0.09%,
+  tree_flip -1.87% (12-pair: -1.85/-5.65/-1.71/+0.53%); fmt/clippy clean.
