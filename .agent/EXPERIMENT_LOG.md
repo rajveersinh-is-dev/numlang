@@ -289,3 +289,18 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   expr_eval -3.8%; fmt/clippy clean.
 - Note: absolute driving times differ between debug and release builds; only
   same-configuration ratios were used.
+
+## E-033: REJECTED - aggregate prefilter for exact-instance checks
+
+- Change (subagent): StateSummary {present, id_sum} per node, rejected ancestor/current
+  pairs before the place-by-place instance scan. A size/depth embedding prefilter was
+  removed during review (equal counts do not imply equal place sets; counterexample
+  anc={p:big,q:1} vs curr={q:1,r:huge}).
+- Determinism gate: 23/23 compilable sources byte-identical (1 file fails identically
+  on both sides), 0 mismatches.
+- Performance gate: FAILED. Three interleaved expr_eval profiles: before
+  119.9/139.4/140.6 ms vs after 184.5/174.8/172.0 ms - a consistent ~30% slowdown.
+  Maintaining the summary costs O(active places) per node, which outweighs the
+  rejections it enables.
+- Decision: REVERTED. Sound but unprofitable. A prefilter would need to be cheaper
+  than the scan it avoids (e.g., cached at state construction only when free).
