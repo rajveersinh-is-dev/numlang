@@ -1,9 +1,93 @@
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::term::{SymTerm, SymTermId, TermInterner};
 use crate::ast::BinaryOp;
 pub use crate::mir::memory_ssa::MemoryVersionId;
 use crate::mir::{BasicBlockId, Place};
+
+/// Deterministic, non-cryptographic hasher for the symbolic environment.
+///
+/// `Place` keys are short strings plus a projection list, so the default
+/// SipHash-1-3 costs far more than the map operation it protects. This is the
+/// FxHash mixing function (rotate-xor-multiply): no random seed, no per-process
+/// state.
+///
+/// Determinism: the hash of a key is a pure function of its bytes (explicit
+/// little-endian word loads), so map iteration order is a pure function of the
+/// insertion sequence. Every consumer of `SymbolicState::env`'s iteration order
+/// is order-insensitive: `residualize.rs` sorts the collected transfers by
+/// local name before emitting them, `independence.rs` only feeds the entries
+/// into `HashSet`s, and `compact.rs` compares maps with `==`. Hence no residual
+/// output can depend on iteration order, and unlike `RandomState` this hasher
+/// removes run-to-run variation entirely.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FxHasher {
+    hash: u64,
+}
+
+const FX_SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+impl FxHasher {
+    #[inline]
+    fn add_to_hash(&mut self, word: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let mut chunk = [0u8; 8];
+            chunk.copy_from_slice(&bytes[..8]);
+            self.add_to_hash(u64::from_le_bytes(chunk));
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let mut chunk = [0u8; 4];
+            chunk.copy_from_slice(&bytes[..4]);
+            self.add_to_hash(u32::from_le_bytes(chunk) as u64);
+            bytes = &bytes[4..];
+        }
+        for &byte in bytes {
+            self.add_to_hash(byte as u64);
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add_to_hash(i as u64);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add_to_hash(i as u64);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add_to_hash(i as u64);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add_to_hash(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add_to_hash(i as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+}
+
+/// `HashMap` whose `Place` keys are hashed with [`FxHasher`].
+pub type PlaceMap<V> = HashMap<Place, V, BuildHasherDefault<FxHasher>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PathConstraintStore {
@@ -300,7 +384,7 @@ impl Interval {
 pub struct SymbolicState {
     pub block: BasicBlockId,
     pub stmt_idx: usize,
-    pub env: HashMap<Place, SymTermId>,
+    pub env: PlaceMap<SymTermId>,
     pub memory_version: MemoryVersionId,
     pub path_constraints: PathConstraintStore,
     pub symbolic_heap: HashMap<SymTermId, SymTermId>,
@@ -313,7 +397,7 @@ impl SymbolicState {
         SymbolicState {
             block,
             stmt_idx: 0,
-            env: HashMap::new(),
+            env: PlaceMap::default(),
             memory_version,
             path_constraints: PathConstraintStore::new(),
             symbolic_heap: HashMap::new(),
@@ -351,5 +435,74 @@ impl SymbolicState {
             .get(&term)
             .cloned()
             .unwrap_or(Interval::FULL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mir::Projection;
+    use std::hash::Hash;
+
+    fn hash_of<T: Hash>(value: &T) -> u64 {
+        let mut h = FxHasher::default();
+        value.hash(&mut h);
+        h.finish()
+    }
+
+    #[test]
+    fn fx_hasher_is_deterministic_and_consistent() {
+        let place = Place {
+            local: "acc".to_string(),
+            projections: vec![Projection::Field("f".to_string())],
+        };
+        // Equal values must hash equally (required by HashMap), including
+        // across separate hasher instances: no per-instance seed exists.
+        assert_eq!(hash_of(&place), hash_of(&place.clone()));
+        // A different place should (with overwhelming probability) differ.
+        assert_ne!(
+            hash_of(&place),
+            hash_of(&Place {
+                local: "acc".to_string(),
+                projections: vec![],
+            })
+        );
+        // `str` and `String` hash through the same byte sequence.
+        assert_eq!(hash_of(&"abcdefgh"), hash_of(&String::from("abcdefgh")));
+    }
+
+    #[test]
+    fn place_map_iteration_is_reproducible() {
+        let build = || {
+            let mut map: PlaceMap<usize> = PlaceMap::default();
+            for (i, name) in ["z", "a", "m", "q", "b"].iter().enumerate() {
+                map.insert(
+                    Place {
+                        local: (*name).to_string(),
+                        projections: vec![],
+                    },
+                    i,
+                );
+            }
+            map
+        };
+        let first = build();
+        let second = build();
+        assert_eq!(first, second);
+        // With a fixed-seed hasher, equal maps built by equal insertion
+        // sequences iterate in exactly the same order.
+        let order = |m: &PlaceMap<usize>| {
+            m.iter()
+                .map(|(place, value)| (place.local.clone(), *value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&first), order(&second));
+        assert_eq!(
+            first.get(&Place {
+                local: "m".to_string(),
+                projections: vec![],
+            }),
+            Some(&2)
+        );
     }
 }

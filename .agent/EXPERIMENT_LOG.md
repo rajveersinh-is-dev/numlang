@@ -276,3 +276,16 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   hofstadter 284.4 -> 38.6 ms (-86.4%), expr_eval 143.3 -> 54.3 ms; 24/24 objects and
   stats texts identical; full suite 733 passed / 0 failed; targeted suites green;
   fmt/clippy clean.
+
+## E-032: Deterministic FxHash for the symbolic environment
+
+- Lead from E-031: remaining get_value hashing.
+- Inventory: env is the only Place-keyed map in state.rs; its three iteration sites
+  sort their output or feed HashSets, and compact only compares maps.
+- Change: deterministic FxHash hasher + PlaceMap alias for env (one file).
+- Evidence: 23/23 objects and stats texts identical before/after and across repeated
+  runs; full suite 735 passed / 0 failed (733 + 2 new hasher tests); driving medians
+  over 7 interleaved pairs: stream_take -3.4%, tree_flip -4.2%, hofstadter -5.8%,
+  expr_eval -3.8%; fmt/clippy clean.
+- Note: absolute driving times differ between debug and release builds; only
+  same-configuration ratios were used.
