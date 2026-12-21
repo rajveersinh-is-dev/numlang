@@ -1587,6 +1587,31 @@ impl<'a> SupercompilerDriver<'a> {
     ) {
         let ancestor_stack = self.reconstruct_ancestors(from_id);
 
+        // Recurrence queries repeat within one transition: once for the header
+        // visit below and again for every embedding ancestor in the whistle
+        // loop, always with the same ancestor state, current state and ancestor
+        // stack. `try_solve_loop_recurrence` is a pure function of those inputs
+        // apart from hash-consed interning, so its result can be reused while
+        // the interner is unchanged. The interner is append-only: a different
+        // length means different term ids, which would also seed MSG's
+        // `next_var_id` differently, so any growth forces a recomputation.
+        let mut recurrence_cache: Option<(RecurrenceResult, usize)> = None;
+        let mut solve_recurrence = |this: &mut Self,
+                                    anc: &SymbolicState,
+                                    curr: &SymbolicState,
+                                    stack: &[ProcessNodeId]|
+         -> RecurrenceResult {
+            if let Some((cached, _)) = recurrence_cache
+                .as_ref()
+                .filter(|(_, cached_len)| *cached_len == this.interner.len())
+            {
+                return cached.clone();
+            }
+            let result = this.try_solve_loop_recurrence(anc, curr, stack);
+            recurrence_cache = Some((result.clone(), this.interner.len()));
+            result
+        };
+
         // 1. Knot-tying test: is next_state an exact instance of an ancestor?
         let header_visits = ancestor_stack
             .iter()
@@ -1685,7 +1710,7 @@ impl<'a> SupercompilerDriver<'a> {
                     .find(|&&anc_id| self.nodes[anc_id.0].state.block == next_state.block)
                 {
                     let anc_state = self.nodes[first_anc_id.0].state.clone();
-                    match self.try_solve_loop_recurrence(&anc_state, &next_state, &ancestor_stack) {
+                    match solve_recurrence(self, &anc_state, &next_state, &ancestor_stack) {
                         RecurrenceResult::Solved(solved_state) => {
                             self.stats.loops_collapsed += 1;
                             let next_node = self.alloc_child_node(from_id, *solved_state);
@@ -1825,11 +1850,7 @@ impl<'a> SupercompilerDriver<'a> {
                     // fire for fully concrete loops, and solving them here would
                     // evaluate the whole computation at compile time.
                     let recurrence_result = if self.config.solve_recurrences {
-                        self.try_solve_loop_recurrence(
-                            &first_header_state,
-                            &next_state,
-                            &ancestor_stack,
-                        )
+                        solve_recurrence(self, &first_header_state, &next_state, &ancestor_stack)
                     } else {
                         RecurrenceResult::UnsolvableNoPattern
                     };

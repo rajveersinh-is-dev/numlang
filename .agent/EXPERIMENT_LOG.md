@@ -251,3 +251,16 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   fmt/clippy clean.
 - Cumulative stream_take driving reduction across E-027..E-029: 1244.9 -> 767.6 ms
   (same-configuration ratios only; different builds are not directly comparable).
+
+## E-030: Cache loop-recurrence solving within a transition
+
+- Profile: try_solve_loop_recurrence 1,083 calls / 48 distinct computations on
+  stream_take (95.6% redundant); get_value/Place hashing dominated the samples.
+- Change: local RecurrenceResult cache in execute_handle_transition guarded by the
+  interner length (append-only + hash-consed; any growth forces recomputation).
+- Evidence: stream_take driving 763.0 -> 100.1 ms (7.6x), tree_flip 331.7 -> 45.8 ms
+  (7.2x), expr_eval 158.2 -> 143.6 ms, hofstadter unchanged (5 runs);
+  try_solve 1,083 -> 48 (gdb); 23/23 objects byte-identical; full suite 733 passed,
+  0 failed; targeted recurrence/wave/symbolic/codata suites green; fmt/clippy clean.
+- Cumulative stream_take driving since E-027: 1244.9 -> 100.1 ms (>12x, same-build
+  ratios only).
