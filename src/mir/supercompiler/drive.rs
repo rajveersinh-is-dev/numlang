@@ -7,7 +7,7 @@ use super::generalize::{
 };
 use super::state::{Interval, SymbolicState};
 use super::term::{SymTerm, SymTermId, TermInterner};
-use super::whistle::{is_embedded, is_instance_of, state_embeds};
+use super::whistle::is_embedded;
 use crate::ast::{BinaryOp, UnaryOp};
 use crate::mir::dominance::detect_loops;
 use crate::mir::lower::{MirBasicBlock, MirFunction, Rvalue, Statement};
@@ -235,6 +235,14 @@ pub struct SupercompilerDriver<'a> {
     /// Memo for [`TermInterner::is_safe_to_speculate`]: terms are immutable and
     /// hash-consed, so a term's answer never changes during a drive.
     speculate_cache: HashMap<SymTermId, bool>,
+    /// Per-(process node, active place) cache of `state.env` lookups, indexed
+    /// `node_id * active_places.len() + place_idx`. Node states are immutable
+    /// after allocation, except the Return rewrite which clears that node's row.
+    /// `Some(None)` records an absent place so misses are not recomputed.
+    value_memo: Vec<Option<Option<SymTermId>>>,
+    /// Same cache for the in-flight transition state (`next_state`), which is
+    /// not a process node yet. Reset at the start of every transition.
+    scratch_value_memo: Vec<Option<Option<SymTermId>>>,
 }
 
 impl<'a> SupercompilerDriver<'a> {
@@ -256,6 +264,7 @@ impl<'a> SupercompilerDriver<'a> {
                 projections: vec![],
             });
         }
+        let n_places = active_places.len();
 
         let mut interner = TermInterner::new();
         let initial_param_terms: Vec<SymTermId> = func
@@ -292,6 +301,8 @@ impl<'a> SupercompilerDriver<'a> {
             start_time: Instant::now(),
             timed_out: false,
             speculate_cache: HashMap::new(),
+            value_memo: Vec::new(),
+            scratch_value_memo: vec![None; n_places],
         }
     }
 
@@ -446,6 +457,8 @@ impl<'a> SupercompilerDriver<'a> {
             side_effects: Vec::new(),
         });
         self.parents.push(None);
+        self.value_memo
+            .resize(self.value_memo.len() + self.active_places.len(), None);
         id
     }
 
@@ -465,7 +478,94 @@ impl<'a> SupercompilerDriver<'a> {
             side_effects: Vec::new(),
         });
         self.parents.push(Some(parent_id));
+        self.value_memo
+            .resize(self.value_memo.len() + self.active_places.len(), None);
         id
+    }
+
+    /// Memoized `self.nodes[node].state.get_value(&active_places[idx])`.
+    fn node_value(&mut self, node: ProcessNodeId, idx: usize) -> Option<SymTermId> {
+        let key = node.0 * self.active_places.len() + idx;
+        if let Some(cached) = self.value_memo[key] {
+            return cached;
+        }
+        let value = self.nodes[node.0].state.get_value(&self.active_places[idx]);
+        self.value_memo[key] = Some(value);
+        value
+    }
+
+    /// Memoized `curr.get_value(&active_places[idx])` for the in-flight
+    /// transition state. `curr` is immutable during a transition, and the memo
+    /// is cleared at the start of each one.
+    fn scratch_value(&mut self, idx: usize, curr: &SymbolicState) -> Option<SymTermId> {
+        if let Some(cached) = self.scratch_value_memo[idx] {
+            return cached;
+        }
+        let value = curr.get_value(&self.active_places[idx]);
+        self.scratch_value_memo[idx] = Some(value);
+        value
+    }
+
+    /// Driver-local mirror of [`super::whistle::is_instance_of`] that reads the
+    /// ancestor and current values through the per-node memos. Iteration order
+    /// and short-circuiting are identical to the free function.
+    fn is_instance_of_memo(&mut self, anc_id: ProcessNodeId, curr: &SymbolicState) -> bool {
+        if self.nodes[anc_id.0].state.block != curr.block {
+            return false;
+        }
+        for idx in 0..self.active_places.len() {
+            if self.node_value(anc_id, idx) != self.scratch_value(idx, curr) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Driver-local mirror of [`super::whistle::state_embeds`] that reads the
+    /// ancestor and current values through the per-node memos. Keeps the exact
+    /// iteration order, `ConstInt` handling, size/depth filters and
+    /// `any_embedded` logic of the free function.
+    fn state_embeds_memo(&mut self, anc_id: ProcessNodeId, curr: &SymbolicState) -> bool {
+        if self.nodes[anc_id.0].state.block != curr.block {
+            return false;
+        }
+        let mut any_embedded = false;
+        for idx in 0..self.active_places.len() {
+            if let (Some(t_anc), Some(t_curr)) =
+                (self.node_value(anc_id, idx), self.scratch_value(idx, curr))
+            {
+                // Fast O(1) identity check via canonical hash-consing:
+                // if term IDs are identical, t_anc trivially embeds in t_curr!
+                if t_anc == t_curr {
+                    if let SymTerm::ConstInt(_, _) = self.interner.get(t_anc) {
+                        continue;
+                    }
+                    any_embedded = true;
+                    continue;
+                }
+
+                // Concrete constant values represent finite loop unrolling progress, not unbounded symbolic expression growth.
+                if let (SymTerm::ConstInt(_, _), SymTerm::ConstInt(_, _)) =
+                    (self.interner.get(t_anc), self.interner.get(t_curr))
+                {
+                    continue;
+                }
+
+                // Fast O(1) size and depth filters:
+                if self.interner.size(t_anc) > self.interner.size(t_curr)
+                    || self.interner.depth(t_anc) > self.interner.depth(t_curr)
+                {
+                    return false;
+                }
+
+                if is_embedded(t_anc, t_curr, &self.interner) {
+                    any_embedded = true;
+                } else {
+                    return false;
+                }
+            }
+        }
+        any_embedded
     }
 
     pub fn reconstruct_ancestors(&self, start_id: ProcessNodeId) -> Vec<ProcessNodeId> {
@@ -608,6 +708,11 @@ impl<'a> SupercompilerDriver<'a> {
                 let ret_term = value.as_ref().and_then(|p| working_state.get_value(p));
                 self.nodes[node_id.0].return_term = ret_term;
                 self.nodes[node_id.0].state = working_state;
+                // The node's state just changed: drop any memoized lookups for
+                // it so the per-node memo never observes a stale env.
+                let n_places = self.active_places.len();
+                let row_start = node_id.0 * n_places;
+                self.value_memo[row_start..row_start + n_places].fill(None);
             }
             Terminator::Branch { target } => {
                 let mut next_state = working_state;
@@ -1585,6 +1690,8 @@ impl<'a> SupercompilerDriver<'a> {
         depth: usize,
         work_queue: &mut VecDeque<DriveTask>,
     ) {
+        // `next_state` is fixed for this transition; start with an empty memo.
+        self.scratch_value_memo.fill(None);
         let ancestor_stack = self.reconstruct_ancestors(from_id);
 
         // Recurrence queries repeat within one transition: once for the header
@@ -1622,8 +1729,7 @@ impl<'a> SupercompilerDriver<'a> {
 
         if should_try_knot {
             for &anc_id in ancestor_stack.iter().rev() {
-                let anc_state = &self.nodes[anc_id.0].state;
-                if is_instance_of(anc_state, &next_state, &self.active_places) {
+                if self.is_instance_of_memo(anc_id, &next_state) {
                     // Knot tied! Fold back to ancestor loop header.  An exact
                     // instance is the strongest possible embedding, so it is
                     // recorded as a homeomorphic-embedding firing.
@@ -1727,8 +1833,7 @@ impl<'a> SupercompilerDriver<'a> {
                             // Loop contains internal branches and cannot be collapsed to a scalar closed form.
                             // Tie knot immediately with MSG generalization to prevent wasteful partial unrolling.
                             for &a_id in ancestor_stack.iter().rev() {
-                                let a_st = &self.nodes[a_id.0].state;
-                                if is_instance_of(a_st, &next_state, &self.active_places) {
+                                if self.is_instance_of_memo(a_id, &next_state) {
                                     self.stats.knots_tied += 1;
                                     self.nodes[from_id.0].edges.push(ProcessEdge::Knot(a_id));
                                     self.witness.firings.push(WhistleFiring {
@@ -1775,8 +1880,7 @@ impl<'a> SupercompilerDriver<'a> {
                             if header_visits >= 48 {
                                 // Repeated visits but recurrence solver failed: tie knot without partial unrolling
                                 for &a_id in ancestor_stack.iter().rev() {
-                                    let a_st = &self.nodes[a_id.0].state;
-                                    if is_instance_of(a_st, &next_state, &self.active_places) {
+                                    if self.is_instance_of_memo(a_id, &next_state) {
                                         self.stats.knots_tied += 1;
                                         self.nodes[from_id.0].edges.push(ProcessEdge::Knot(a_id));
                                         self.witness.firings.push(WhistleFiring {
@@ -1830,12 +1934,7 @@ impl<'a> SupercompilerDriver<'a> {
                 // the whole env/refinement/constraint table even when the whistle
                 // never fired. Clone just the firing ancestor below, where the
                 // generalization paths need an owned state.
-                let embeds = state_embeds(
-                    &self.nodes[anc_id.0].state,
-                    &next_state,
-                    &self.active_places,
-                    &self.interner,
-                );
+                let embeds = self.state_embeds_memo(anc_id, &next_state);
                 if embeds {
                     let anc_state = self.nodes[anc_id.0].state.clone();
                     // Whistle blew! Growth detected across iterations.
@@ -1869,8 +1968,7 @@ impl<'a> SupercompilerDriver<'a> {
                         }
                         RecurrenceResult::UnsolvableBranchingBody => {
                             for &a_id in ancestor_stack.iter().rev() {
-                                let a_st = &self.nodes[a_id.0].state;
-                                if is_instance_of(a_st, &next_state, &self.active_places) {
+                                if self.is_instance_of_memo(a_id, &next_state) {
                                     self.stats.knots_tied += 1;
                                     self.nodes[from_id.0].edges.push(ProcessEdge::Knot(a_id));
                                     self.witness.firings.push(WhistleFiring {
@@ -1925,8 +2023,7 @@ impl<'a> SupercompilerDriver<'a> {
                                 .count();
                             if header_visits >= 48 {
                                 for &a_id in ancestor_stack.iter().rev() {
-                                    let a_st = &self.nodes[a_id.0].state;
-                                    if is_instance_of(a_st, &next_state, &self.active_places) {
+                                    if self.is_instance_of_memo(a_id, &next_state) {
                                         self.stats.knots_tied += 1;
                                         self.nodes[from_id.0].edges.push(ProcessEdge::Knot(a_id));
                                         self.witness.firings.push(WhistleFiring {
@@ -2268,8 +2365,11 @@ impl<'a> SupercompilerDriver<'a> {
             AccumulatorLoopResult::NotApplicable => {}
         }
 
+        // Snapshot the (immutable) active places so the loop body can take
+        // `&mut self` for the memoized lookups.
+        let active_places_snapshot = self.active_places.clone();
         let mut unsolved_places = Vec::new();
-        for place in &self.active_places {
+        for (place_idx, place) in active_places_snapshot.iter().enumerate() {
             if solved_places.contains(&place.local) {
                 continue;
             }
@@ -2277,16 +2377,15 @@ impl<'a> SupercompilerDriver<'a> {
             // Collect historical values of this place from loop header ancestors
             let mut history = Vec::new();
             for &anc_id in ancestor_stack {
-                let a_state = &self.nodes[anc_id.0].state;
-                if a_state.block == curr.block {
-                    if let Some(t) = a_state.get_value(place) {
+                if self.nodes[anc_id.0].state.block == curr.block {
+                    if let Some(t) = self.node_value(anc_id, place_idx) {
                         if let SymTerm::ConstInt(val, _) = self.interner.get(t) {
                             history.push(*val);
                         }
                     }
                 }
             }
-            if let Some(t_curr) = curr.get_value(place) {
+            if let Some(t_curr) = self.scratch_value(place_idx, curr) {
                 if let SymTerm::ConstInt(val, _) = self.interner.get(t_curr) {
                     history.push(*val);
                 }

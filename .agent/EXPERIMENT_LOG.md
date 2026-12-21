@@ -264,3 +264,15 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
   0 failed; targeted recurrence/wave/symbolic/codata suites green; fmt/clippy clean.
 - Cumulative stream_take driving since E-027: 1244.9 -> 100.1 ms (>12x, same-build
   ratios only).
+
+## E-031: Per-(node, place) value memo
+
+- Profile: get_value was the #1 counted function (71,518 on stream_take;
+  >=200k capped on hofstadter with 243 active places); state_embeds/is_instance_of
+  repeat current-state lookups per ancestor.
+- Change: driver-level memo for (process node, active place) values plus a scratch
+  row for next_state; exact semantic mirrors; public whistle functions unchanged.
+- Evidence: driving medians stream_take 101.7 -> 85.0 ms, tree_flip 45.7 -> 27.7 ms,
+  hofstadter 284.4 -> 38.6 ms (-86.4%), expr_eval 143.3 -> 54.3 ms; 24/24 objects and
+  stats texts identical; full suite 733 passed / 0 failed; targeted suites green;
+  fmt/clippy clean.
