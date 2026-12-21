@@ -138,6 +138,8 @@ Full empirical benchmark evaluation against industrial compilers is documented i
 
 > **Honest Comparison Note**: Both NumLang-SC and LLVM-based compilers (`rustc -C opt-level=3`) collapse constant-bound arithmetic loops like Triangular Summation down to instantaneous $O(1)$ scalar answers at compile time using scalar evolution (SCEV). Entries marked `≤ 500 ns*` evaluate within the hardware performance counter quantization floor ($\le 500$ ns) and are classified transparently as folded/invalid rather than claimed as numeric wins.
 
+**Current status (2026-12-21).** The table above is the frozen benchmark-contract baseline (`BENCHMARK_CONTRACT.md` v1.0, `showdown_results.csv` SHA-256 `eaf0bf45…`). Recent compiler work has been compile-time optimization: same-configuration profiles show multiple-fold reductions in supercompilation overhead (recurrence solving, Gaussian elimination, n-way detection, whistle scans), while emitted objects across the benchmark corpus remain **byte-identical by SHA-256**, so the runtime figures above are unchanged by construction. The complete Rust test suite passes on the reference Windows host (736 tests, 0 failures; 18 long-running/pathology tests ignored). Per-cycle evidence is recorded in `.agent/EXPERIMENT_LOG.md` and `docs/COMPILE_TIME.md`.
+
 ---
 
 ## 7. Honest Limitations
