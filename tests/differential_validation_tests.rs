@@ -12,12 +12,15 @@
 //! - DIFF-01: 10,000 random programs across paths A–E with zero divergences.
 //! - DIFF-02: 1,000 programs across Path A (Oracle) and Path F (Lean model) with zero divergences.
 
+mod common;
+
 use std::fs;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use common::{run_with_timeout, timeout_from_env};
 use proptest::prelude::*;
 
 use numlang::codegen::{
@@ -33,6 +36,13 @@ use numlang::testing::oracle::{
 };
 use numlang::token::tokenize;
 use numlang::typecheck::typecheck;
+
+/// Wall-clock limit for one generated executable. Overridable for CI.
+const LINKED_EXE_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn linked_exe_timeout() -> Duration {
+    timeout_from_env("NUMLANG_LINK_TIMEOUT_SECS", LINKED_EXE_TIMEOUT)
+}
 
 fn link_and_run(obj_bytes: &[u8], test_id: &str) -> Result<(Option<i32>, String), String> {
     let test_dir = std::env::temp_dir().join(format!(
@@ -51,42 +61,17 @@ fn link_and_run(obj_bytes: &[u8], test_id: &str) -> Result<(Option<i32>, String)
 
     link_executable(&obj_path, &exe_path).map_err(|e| format!("Linker error: {:?}", e))?;
 
-    let mut child = Command::new(&exe_path)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-
-    let start = std::time::Instant::now();
-    let timeout = std::time::Duration::from_secs(3);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if start.elapsed() > timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = fs::remove_dir_all(&test_dir);
-                    return Err(format!("Execution timed out after {:?}", timeout));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = fs::remove_dir_all(&test_dir);
-                return Err(e.to_string());
-            }
+    let mut cmd = Command::new(&exe_path);
+    let output = match run_with_timeout(&mut cmd, linked_exe_timeout()) {
+        Ok(output) => output,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&test_dir);
+            return Err(err);
         }
     };
-
-    let mut stdout = Vec::new();
-    if let Some(mut out) = child.stdout.take() {
-        use std::io::Read;
-        let _ = out.read_to_end(&mut stdout);
-    }
     let _ = fs::remove_dir_all(&test_dir);
-    let stdout_str = String::from_utf8_lossy(&stdout).trim().to_string();
-    Ok((status.code(), stdout_str))
+    let stdout_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok((output.status.code(), stdout_str))
 }
 
 fn check_llvm_available() -> bool {

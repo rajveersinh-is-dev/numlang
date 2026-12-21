@@ -1,3 +1,6 @@
+mod common;
+
+use common::{run_with_timeout, timeout_from_env, DEFAULT_TIMEOUT};
 use numlang::testing::random_program_gen::{
     generate_deep_random_program, generate_supercompilation_stress_program,
 };
@@ -5,7 +8,13 @@ use std::fs;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Hard wall-clock limit for one `numlang` invocation. A generated program
+/// that never terminates must fail the test, not hang the run.
+fn subprocess_timeout() -> Duration {
+    timeout_from_env("NUMLANG_FUZZ_TIMEOUT_SECS", DEFAULT_TIMEOUT)
+}
 
 fn run_numlang_code(code: &str, supercompile: bool) -> (Option<i32>, String) {
     let id = format!(
@@ -31,7 +40,10 @@ fn run_numlang_code(code: &str, supercompile: bool) -> (Option<i32>, String) {
     }
     cmd.arg(&src_file);
 
-    let output = cmd.output().expect("Failed to run numlang program");
+    let output = match run_with_timeout(&mut cmd, subprocess_timeout()) {
+        Ok(output) => output,
+        Err(err) => panic!("Failed to run numlang program: {err}"),
+    };
 
     let _ = fs::remove_dir_all(&test_dir);
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();

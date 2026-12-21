@@ -316,3 +316,14 @@ Format: hypothesis -> baseline -> change -> measurement -> decision.
 - Evidence: full suite 735 passed / 0 failed; 23/23 objects and stats identical;
   5-pair profiles expr_eval -0.05%, hofstadter -4.04%, stream_take -0.09%,
   tree_flip -1.87% (12-pair: -1.85/-5.65/-1.71/+0.53%); fmt/clippy clean.
+
+## E-035: Bounded differential subprocesses
+
+- Problem: differential tests spawned numlang with no timeout; a non-terminating
+  generated program hung runs and left a child holding the exe lock.
+- Change: tests/common run_with_timeout (std only, drained pipes, kill+reap on expiry
+  or error, ChildGuard Drop), env-overridable limits (120 s default; validation linker
+  keeps 3 s). Existing assertions unchanged.
+- Evidence: timeout proof test kills a real 30 s sleeper under a 300 ms limit in 0.31 s;
+  correctness 6/6, fuzz 2/2 (+1 ignored), validation 5/5; full suite 736 passed /
+  0 failed; no leftover numlang processes; fmt/clippy clean.

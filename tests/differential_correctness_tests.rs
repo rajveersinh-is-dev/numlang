@@ -1,8 +1,18 @@
+mod common;
+
+use common::{run_with_timeout, timeout_from_env, DEFAULT_TIMEOUT};
 use numlang::testing::random_program_gen::generate_random_program;
 use std::fs;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
+
+/// Hard wall-clock limit for one `numlang` invocation. A generated program
+/// that never terminates must fail the test, not hang the run.
+fn subprocess_timeout() -> Duration {
+    timeout_from_env("NUMLANG_DIFF_TIMEOUT_SECS", DEFAULT_TIMEOUT)
+}
 
 fn run_numlang_code(code: &str, supercompile: bool) -> Option<i32> {
     let id = format!(
@@ -28,7 +38,10 @@ fn run_numlang_code(code: &str, supercompile: bool) -> Option<i32> {
     }
     cmd.arg(&src_file);
 
-    let output = cmd.output().expect("Failed to run numlang program");
+    let output = match run_with_timeout(&mut cmd, subprocess_timeout()) {
+        Ok(output) => output,
+        Err(err) => panic!("Failed to run numlang program: {err}"),
+    };
 
     let _ = fs::remove_dir_all(&test_dir);
     output.status.code()
@@ -54,10 +67,64 @@ fn run_numlang_code_default(code: &str) -> Option<i32> {
     cmd.arg("run");
     cmd.arg(&src_file);
 
-    let output = cmd.output().expect("Failed to run numlang program");
+    let output = match run_with_timeout(&mut cmd, subprocess_timeout()) {
+        Ok(output) => output,
+        Err(err) => panic!("Failed to run numlang program: {err}"),
+    };
 
     let _ = fs::remove_dir_all(&test_dir);
     output.status.code()
+}
+
+/// Proves the bounded-subprocess helper really kills an overdue child: a
+/// deliberately long-running command (about 30 s) under a 300 ms limit must
+/// come back as an error, quickly, with nothing left running behind it.
+#[test]
+#[cfg(any(windows, unix))]
+fn test_run_with_timeout_kills_overdue_subprocess() {
+    let limit = Duration::from_millis(300);
+    let start = std::time::Instant::now();
+    let mut cmd = long_running_command();
+    let result = run_with_timeout(&mut cmd, limit);
+    let elapsed = start.elapsed();
+
+    match result {
+        Ok(output) => panic!(
+            "expected a timeout, but the subprocess exited with {:?}",
+            output.status
+        ),
+        Err(err) => {
+            assert!(
+                err.contains("exceeded"),
+                "timeout error must name the limit: {err}"
+            );
+            assert!(
+                err.contains("killed"),
+                "timeout error must say the child was killed: {err}"
+            );
+        }
+    }
+    // The command runs for ~30 s; returning well before that proves the helper
+    // killed it instead of waiting for natural termination.
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "helper waited too long before giving up: {elapsed:?}"
+    );
+}
+
+#[cfg(windows)]
+fn long_running_command() -> Command {
+    // `ping` is a direct child (no shell), so killing it leaves no orphan.
+    let mut cmd = Command::new("ping");
+    cmd.args(["-n", "30", "127.0.0.1"]);
+    cmd
+}
+
+#[cfg(unix)]
+fn long_running_command() -> Command {
+    let mut cmd = Command::new("sleep");
+    cmd.arg("30");
+    cmd
 }
 
 #[test]
